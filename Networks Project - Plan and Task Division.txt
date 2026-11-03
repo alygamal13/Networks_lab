@@ -1,0 +1,215 @@
+NETWORKS PROJECT (CSEN 503 - Winter 2026) - PLAN AND TASK DIVISION
+Team: Fatema, Aly, Zeina, Habiba
+=====================================================================
+
+
+1. THE PROJECT IDEA (IN SIMPLE WORDS)
+---------------------------------------------------------------------
+We are building a small WhatsApp-style chat app that runs on our own Wi-Fi.
+
+- One laptop is the SERVER. It receives every message and passes it to
+  the right people.
+- Each of our 4 phones is a CLIENT. It can be a website opened in the
+  phone's browser; we don't need a real mobile app.
+- Everything runs on the same local Wi-Fi network.
+- Messages are sent in real time. If a phone goes offline and comes back,
+  it gets the messages it missed straight away, with nothing lost,
+  nothing duplicated and no manual refresh.
+- We must support TWO different application-layer protocols (two sets of
+  rules for how a message is formatted and sent). One can be our own
+  custom design.
+- The server shows live statistics (number of connected users, message
+  rate, etc.).
+- We must add 2 extra features of our choice.
+
+The course wants us to touch three layers:
+- Network/Link: devices find each other on the Wi-Fi.
+- Transport: sockets and connections.
+- Application: the message protocols.
+Any language and any library are allowed (no need to write TCP from scratch).
+
+
+2. DELIVERABLES AND HOW WE WILL BE GRADED
+---------------------------------------------------------------------
+We deliver at a 10-minute slot with our TA in Week 11 or 12.
+The booking link goes up on CMS in Week 10.
+
+(1) LIVE DEMO
+    - 5 minutes maximum.
+    - Everyone sends and receives messages live.
+    - The system must be running BEFORE the slot starts. Setup delays or
+      a missing member cost marks.
+
+(2) GITHUB REPOSITORY
+    - Every member must commit a similar amount.
+      Much lower contribution = 50% off. No contribution = ZERO.
+    - Code must be clean, commented, modular, with a clear folder structure.
+
+(3) DESIGN DOCUMENT (PDF)
+    - 3 pages maximum, single-spaced, font 11-12.
+    - Bullet points with clearly organized sections (no long paragraphs).
+    - Uploaded to the repo AND a printed copy handed to the TA.
+    - It can be the README printed to PDF.
+
+(4) ORAL DEFENSE
+    - The TA questions each member; each gets 1 minute to answer.
+    - Weak answer = 50% off. No coherent answer = 100% of that person's grade.
+    - They check that we understand the code and did not just copy from an LLM.
+
+What the PDF must contain:
+- Design decisions at each layer: network/link, transport, application.
+- A clear description of our two application-layer protocols.
+- A clear description of our 2 extra features.
+- 3 performance metrics (e.g. average latency, protocol A vs protocol B,
+  near vs far from the router, 1 vs 4 users).
+  At least one comparison must involve an extra feature.
+
+Demo checklist the TA marks:
+- All clients connect to the server.
+- Multiple clients connected at the same time.
+- Messages flow both ways between all clients.
+- Missed messages sync instantly when a phone reconnects.
+- No message loss and no duplicates.
+- Messages are encapsulated (formatted) correctly.
+- Clean, responsive UI with a separate chat log per user.
+- Documented, modular code.
+- Server shows real-time metrics.
+- One client disconnecting does not affect the others.
+- Two application-layer protocols implemented.
+- Two extra features.
+
+Ways to get ZERO for the whole 20%:
+- No form submission, not working within the assigned team.
+- No GitHub repo, or not contributing to it.
+- Failing the oral defense (no coherent understanding).
+- Not showing up to the grading slot.
+- Disrespect towards the TA.
+
+
+3. SUGGESTED TECH STACK
+---------------------------------------------------------------------
+- Server: Node.js + Express + "ws" library (or Socket.IO) + SQLite.
+- Client: HTML/CSS/JavaScript web page served by the laptop.
+  Phones open http://<laptop-IP>:3000
+- Protocol 1: WebSocket carrying our own custom JSON message format.
+- Protocol 2: HTTP POST for sending + Server-Sent Events (SSE) or
+  long-polling for receiving.
+- Comparing the two protocols gives us one performance metric for free.
+
+Shared message format (agreed by everyone on day 1):
+    { msgId, type, from, to, groupId, timestamp, body }
+
+
+4. EXTRA FEATURES (THE 2 EASIEST)
+---------------------------------------------------------------------
+(1) User registration + persistent message history  (easiest)
+    We already need a database for offline sync, so this is mostly a
+    register/login screen and a "load full history" query.
+
+(2) Group chat  (easy)
+    Add a groupId to the message format; the server sends the message
+    to every member of the group.
+
+Note: the PDF needs at least one performance comparison involving an
+extra feature. With these two we can compare:
+- group delivery latency with 2 vs 4 members, or
+- loading history from the DB vs from memory.
+If the TA wants one of the comparisons listed in the spec, replace group
+chat with symmetric encryption (AES using the browser's Web Crypto API);
+"encrypted vs unencrypted latency" is a ready-made comparison.
+-> Confirm with the TA early.
+
+
+5. TASK DIVISION (FINAL - ABOUT 25% EACH)
+---------------------------------------------------------------------
+
+FATEMA - Server core and performance
+  F1  Create the GitHub repo, folder structure (/server, /client, /docs)
+      and README skeleton.
+  F2  Network setup: run the server on the laptop's Wi-Fi IP so phones
+      can connect; document the setup steps.
+  F3  Core server: accept multiple clients at once, keep a list of
+      online users, route messages A -> B.
+  F4  Graceful disconnect: one client leaving doesn't affect the others.
+  F5  Group chat fan-out on the server (extra feature 1, server side).
+  F6  Performance tests: latency, near vs far from the router,
+      1 vs 4 clients.
+  F7  Write the report sections on network/link and transport layers
+      and performance results.
+
+ALY - Application protocols
+  A1  Protocol 1: WebSocket with the custom JSON format
+      (server and client side).
+  A2  Protocol 2: HTTP POST for sending and SSE/long-polling for receiving.
+  A3  Server-side ACKs: confirm every message was received.
+  A4  Group messages working in both protocols.
+  A5  Protocol switch in the client (toggle to choose protocol 1 or 2).
+  A6  Protocol 1 vs 2 comparison test (latency and message size).
+  A7  Write the report section on application-layer protocols.
+
+ZEINA - Client UI and sync
+  Z1  Mobile-friendly chat UI: contact list and a separate chat log per
+      user (start with fake data).
+  Z2  Connect the UI to the protocols: send, receive, display,
+      "delivered" tick.
+  Z3  Auto-reconnect and offline sync: when back online, request the
+      missed messages.
+  Z4  Client-side duplicate filtering by msgId.
+  Z5  Register/login screens and the group chat view
+      (extra features, UI side).
+  Z6  Write the report section on client design and offline sync.
+
+HABIBA - Database, metrics and report
+  H1  SQLite database: users, messages and groups tables; save every
+      message.
+  H2  "Get missed messages" query: everything after a given msgId.
+  H3  User registration/login backend and full chat history
+      (extra feature 2).
+  H4  Server metrics dashboard: active connections, messages/sec,
+      bytes/sec, totals.
+  H5  Comparison test for an extra feature: history from DB vs memory,
+      or group with 2 vs 4 members.
+  H6  Write the report section on extra features; final edit of the
+      3-page PDF and printing.
+
+
+6. WHO DEPENDS ON WHOM
+---------------------------------------------------------------------
+  Task            Waits for
+  -------------   ------------------------------------------------
+  A1, A2          Fatema F3
+  A3              Fatema F3 + Habiba H1
+  A4              Fatema F5
+  A5              Zeina Z1
+  Z2              Aly A1
+  Z3              Habiba H2 + Aly A3
+  Z5              Habiba H3 + Fatema F5
+  H1, H2          The agreed message format (day 1)
+  H4              Fatema F3
+  F6, A6, H5      The working system (Aly A2 + Zeina Z2)
+  H6              Everyone's report sections (F7, A7, Z6)
+
+Can start on day 1 without waiting: F1, F2, F3, Z1, H1.
+Critical path: Fatema F3 -> Aly A1 -> Zeina Z2 -> tests -> final report.
+
+
+7. SUGGESTED TIMELINE
+---------------------------------------------------------------------
+  Week 1  F1-F3, Z1, H1        -> basic server, UI mockup, DB ready
+  Week 2  A1, A3, Z2, H2, F4   -> working chat on Protocol 1
+  Week 3  A2, A5, Z3, Z4, H4   -> Protocol 2, offline sync, metrics
+  Week 4  F5, A4, H3, Z5       -> group chat and registration
+  Week 5  F6, A6, H5           -> performance tests; everyone writes
+                                  their report section
+  Week 6  H6 final PDF; mock oral defense; 3+ demo rehearsals
+
+
+8. TEAM RULES
+---------------------------------------------------------------------
+1. Everyone commits their own work from their own GitHub account,
+   at least 2-3 times a week.
+2. Everyone comments their own code.
+3. Before the demo, each member explains another member's part to the
+   team - the TA can ask anyone about anything.
+4. Rehearse the 5-minute demo with the server already running and all
+   phones connected before walking in.
