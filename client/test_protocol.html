@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>P1 protocol test</title>
+  <title>Protocol test</title>
   <style>
     body { font-family: sans-serif; margin: 16px; max-width: 600px; }
     input, button { font-size: 16px; margin: 4px 0; }
@@ -13,9 +13,13 @@
   </style>
 </head>
 <body>
-  <h3>Protocol 1 (WebSocket) test</h3>
+  <h3>Protocol test (P1 WebSocket / P2 HTTP + SSE)</h3>
   <div>
     <input id="user" placeholder="your username">
+    <select id="protocol">
+      <option value="ws">Protocol 1: WebSocket</option>
+      <option value="sse">Protocol 2: HTTP + SSE</option>
+    </select>
     <button id="connect">Connect</button>
     <button id="disconnect">Disconnect</button>
     <span id="status">closed</span>
@@ -38,7 +42,7 @@
     ChatProtocol.on("ack", (id, rtt) => log(`[ack] ${id.slice(0, 8)} delivered in ${rtt} ms`));
     ChatProtocol.on("error", (e) => log(`[error] ${e.body}`));
 
-    $("connect").onclick = () => ChatProtocol.connect({ userId: $("user").value, protocol: "ws" });
+    $("connect").onclick = () => ChatProtocol.connect({ userId: $("user").value, protocol: $("protocol").value });
     $("disconnect").onclick = () => ChatProtocol.disconnect();
     $("send").onclick = () => {
       try {

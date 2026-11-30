@@ -108,7 +108,7 @@ Phone A                 Server                  Phone B
    |<----- ack (X) --------|                        |
 ```
 
-## 4. Protocol 2 — HTTP POST + SSE (F2) — to do
+## 4. Protocol 2 — HTTP POST + SSE (F2)
 
 - Send: `POST /send/{username}`, body = the chat JSON.
   Response `200` + the `ack` JSON, or `400` + the `error` JSON.
@@ -119,6 +119,10 @@ Phone A                 Server                  Phone B
   `Last-Event-ID` when it reconnects.
 - The SSE connection is stored in Aly's `ConnectionManager` like a WebSocket (it has
   the same `accept` / `send_json` / `close` methods), so P1 and P2 users can chat.
+- Code: `server/http_protocol.py` (endpoints + `SSEConnection`) and the `"sse"`
+  part of `client/protocol.js`.
+- Missed messages: `GET /missed/{username}?after=<msgId>` returns a JSON list of the
+  messages saved after that one. It answers `503` until Habiba's `db.get_missed` exists.
 - Why SSE and not long-polling: built into the browser
   (`EventSource`), one open connection, server can push immediately.
 

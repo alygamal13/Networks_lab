@@ -1,11 +1,11 @@
 /*
- * protocol.js — Client side of our application-layer protocols (Fatema: F1, F3, F5).
+ * protocol.js — Client side of our application-layer protocols (Fatema: F1, F2, F3, F5).
  *
  * The UI (Zeina) talks ONLY to the functions below; it never touches the
  * WebSocket / HTTP directly. That way the UI does not care which protocol
  * is used, and switching protocol (F5) changes nothing in the UI code.
  *
- *   ChatProtocol.connect({ userId, protocol: "ws" })
+ *   ChatProtocol.connect({ userId, protocol: "ws" | "sse" })
  *   ChatProtocol.send({ to, groupId, body })      -> returns the new msgId
  *   ChatProtocol.on("message", fn)                -> fn(chatMessage)
  *   ChatProtocol.on("ack",     fn)                -> fn(msgId, rttMs)
@@ -13,9 +13,14 @@
  *   ChatProtocol.on("status",  fn)                -> fn("connecting" | "open" | "closed")
  *   ChatProtocol.disconnect()
  *
+ *   Protocol 1 ("ws"):  send + receive on one WebSocket          (/ws/{user})
+ *   Protocol 2 ("sse"): send = one HTTP POST per message         (/send/{user})
+ *                       receive = one Server-Sent Events stream  (/events/{user})
+ *
  * These function names are fixed in docs/decisions.md.
  * NOT done here on purpose (other members' tasks):
  *   - auto-reconnect + requesting missed messages  -> Zeina Z3
+ *     (note: for Protocol 2 the browser's EventSource reconnects by itself)
  *   - dropping duplicate incoming messages by msgId -> Zeina Z4
  *
  * Message format + ACK rules: docs/protocols.md
@@ -29,8 +34,9 @@
 
   // ---- State ---------------------------------------------------------------
   let userId = null;        // who we are (the "from" field)
-  let protocolName = null;  // "ws" (P1) or "sse" (P2, not implemented yet)
-  let ws = null;            // the WebSocket for P1
+  let protocolName = null;  // "ws" (Protocol 1) or "sse" (Protocol 2)
+  let ws = null;            // Protocol 1: the WebSocket
+  let es = null;            // Protocol 2: the EventSource (SSE stream)
 
   // Messages sent but not yet acked: msgId -> { msg, firstSentAt, timer }
   // They are resent until the server acks them (this is what prevents loss).
@@ -64,14 +70,22 @@
   }
 
   /*
-   * WebSocket address of the server: /ws/{username} (Aly's endpoint in
-   * server/main.py). The username in the path tells the server who we are
+   * Server addresses. The username in the path tells the server who we are
    * (see docs/decisions.md). location.host = the laptop's IP:port that
    * served this page.
    */
   function buildWsUrl(user) {
     const scheme = global.location.protocol === "https:" ? "wss:" : "ws:";
     return `${scheme}//${global.location.host}/ws/${encodeURIComponent(user)}`;
+  }
+  const sendUrl = (user) => `/send/${encodeURIComponent(user)}`;
+  const eventsUrl = (user) => `/events/${encodeURIComponent(user)}`;
+
+  /* Is the current protocol's connection open right now? */
+  function isOpen() {
+    if (protocolName === "ws") return ws !== null && ws.readyState === WebSocket.OPEN;
+    if (protocolName === "sse") return es !== null && es.readyState === EventSource.OPEN;
+    return false;
   }
 
   // ---- Public API ----------------------------------------------------------
@@ -81,18 +95,35 @@
     handlers[event].push(fn);
   }
 
+  /*
+   * Open a connection with the chosen protocol. Calling it again with the
+   * other protocol switches protocols (F5): the old connection is closed,
+   * and messages still waiting for an ack are resent on the new one.
+   */
   function connect(options) {
-    userId = options.userId;
-    protocolName = options.protocol || "ws";
-    if (!userId) throw new Error("connect() needs a userId");
+    if (!options.userId) throw new Error("connect() needs a userId");
+    const chosen = options.protocol || "ws";
+    if (chosen !== "ws" && chosen !== "sse") throw new Error(`unknown protocol: ${chosen}`);
 
-    if (protocolName === "ws") return connectWebSocket(options.url || buildWsUrl(userId));
-    if (protocolName === "sse") throw new Error("Protocol 2 (HTTP + SSE) is not implemented yet (F2)");
-    throw new Error(`unknown protocol: ${protocolName}`);
+    disconnect(); // close whatever was open before
+    userId = options.userId;
+    protocolName = chosen;
+    if (chosen === "ws") connectWebSocket(buildWsUrl(userId));
+    else connectSSE(eventsUrl(userId));
   }
 
   function disconnect() {
-    if (ws) ws.close(1000, "client disconnect");
+    if (ws) {
+      const old = ws;
+      ws = null; // its onclose handler sees it is no longer current
+      old.close(1000, "client disconnect");
+      onConnectionClosed();
+    }
+    if (es) {
+      es.close(); // EventSource has no close event, so we report it ourselves
+      es = null;
+      onConnectionClosed();
+    }
   }
 
   /*
@@ -124,42 +155,35 @@
     return pending.size;
   }
 
-  // ---- Protocol 1: WebSocket ----------------------------------------------
+  // ---- Shared by both protocols ---------------------------------------------
 
-  function connectWebSocket(url) {
-    emit("status", "connecting");
-    ws = new WebSocket(url);
+  /* The connection is (re)open: send everything that is still waiting. */
+  function onConnectionOpen() {
+    emit("status", "open");
+    // Anything not acked yet (sent while offline, or ack lost when the
+    // connection dropped) is sent again now. Same msgId -> no duplicate.
+    for (const msgId of pending.keys()) transmit(msgId);
+  }
 
-    ws.onopen = () => {
-      emit("status", "open");
-      // Anything not acked yet (sent while offline, or ack lost when the
-      // connection dropped) is sent again now. Same msgId -> no duplicate.
-      for (const msgId of pending.keys()) transmit(msgId);
-    };
-
-    ws.onmessage = (event) => handleIncoming(event.data);
-
-    ws.onclose = () => {
-      // Stop resend timers; pending messages are resent in the next onopen.
-      for (const entry of pending.values()) clearTimeout(entry.timer);
-      emit("status", "closed");
-      // Reconnecting is Zeina's Z3; she can call connect() again from here.
-    };
-
-    ws.onerror = () => { /* onclose always follows; nothing extra to do */ };
+  /* The connection is closed: stop resend timers until it opens again. */
+  function onConnectionClosed() {
+    for (const entry of pending.values()) clearTimeout(entry.timer);
+    emit("status", "closed");
   }
 
   /* Put one pending message on the wire and start its ack timer. */
   function transmit(msgId) {
     const entry = pending.get(msgId);
-    if (!entry || !ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!entry || !isOpen()) return;
 
-    ws.send(JSON.stringify(entry.msg)); // one WebSocket frame = one message
+    if (protocolName === "ws") sendOverWebSocket(entry.msg);
+    else sendOverHttp(entry.msg);
+
     clearTimeout(entry.timer);
     entry.timer = setTimeout(() => transmit(msgId), ACK_TIMEOUT_MS); // no ack -> resend
   }
 
-  /* Handle one message from the server. */
+  /* Handle one message from the server (same JSON format for both protocols). */
   function handleIncoming(raw) {
     let msg;
     try {
@@ -188,6 +212,62 @@
       emit("error", msg);
     } else {
       console.warn("[protocol] unknown message type", msg.type);
+    }
+  }
+
+  // ---- Protocol 1: WebSocket ----------------------------------------------
+
+  function connectWebSocket(url) {
+    emit("status", "connecting");
+    const socket = new WebSocket(url);
+    ws = socket;
+
+    socket.onopen = () => onConnectionOpen();
+    socket.onmessage = (event) => handleIncoming(event.data); // chat, ack or error
+    socket.onclose = () => {
+      if (ws !== socket) return; // an old socket we already replaced/closed
+      ws = null;
+      onConnectionClosed();
+      // Reconnecting is Zeina's Z3; she can call connect() again from here.
+    };
+    socket.onerror = () => { /* onclose always follows; nothing extra to do */ };
+  }
+
+  function sendOverWebSocket(msg) {
+    ws.send(JSON.stringify(msg)); // one WebSocket frame = one message
+  }
+
+  // ---- Protocol 2: HTTP POST + Server-Sent Events -------------------------
+
+  function connectSSE(url) {
+    emit("status", "connecting");
+    const stream = new EventSource(url);
+    es = stream;
+
+    stream.onopen = () => onConnectionOpen();
+    // Each SSE event's data is one chat message (acks come in POST responses).
+    stream.onmessage = (event) => handleIncoming(event.data);
+    stream.onerror = () => {
+      if (es !== stream) return;
+      // The stream dropped. The browser reconnects by itself
+      // (readyState CONNECTING) unless the server refused us (CLOSED).
+      onConnectionClosed();
+      if (stream.readyState === EventSource.CLOSED) es = null;
+      else emit("status", "connecting");
+    };
+  }
+
+  /* One HTTP request per message. The response body IS the ack (or error). */
+  async function sendOverHttp(msg) {
+    try {
+      const response = await fetch(sendUrl(userId), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(msg),
+      });
+      handleIncoming(await response.text()); // 200 -> ack, 400 -> error
+    } catch (e) {
+      // Network problem: no ack arrived, so the resend timer will try again.
     }
   }
 

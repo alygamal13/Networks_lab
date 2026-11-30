@@ -24,8 +24,8 @@ Every message has these **7 fields**, always all present (unused ones are `null`
 |---|---|---|
 | WebSocket endpoint `/ws/{username}`, online-users list, routing to one user, disconnects | Aly | `server/main.py`, `server/connection_manager.py` |
 | Checking messages + building `ack` / `error` (called from Aly's endpoint) | Fatema | `server/protocol.py` |
-| Protocol 2 endpoints: `POST /send/{username}`, `GET /events/{username}` (SSE) | Fatema | `server/http_protocol.py` (to do) |
-| Missed-messages endpoint `GET /missed/{username}?after=<msgId>` | Fatema | `server/http_protocol.py` (to do) |
+| Protocol 2 endpoints: `POST /send/{username}`, `GET /events/{username}` (SSE) | Fatema | `server/http_protocol.py` |
+| Missed-messages endpoint `GET /missed/{username}?after=<msgId>` | Fatema | `server/http_protocol.py` |
 | Database: save messages, missed messages, users, groups | Habiba | `server/db.py` (to do) |
 | Group fan-out | Aly | `server/main.py` |
 
