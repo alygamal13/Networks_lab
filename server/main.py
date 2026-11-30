@@ -20,6 +20,7 @@ import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
+import http_protocol  # Protocol 2: HTTP POST + SSE (Fatema, F2)
 import protocol  # message format rules (Fatema, F1/F3)
 from connection_manager import ConnectionManager
 
@@ -31,7 +32,34 @@ manager = ConnectionManager()
 
 
 # ---------------------------------------------------------------------------
-# WebSocket endpoint — one copy of this function runs for EACH connected phone
+# Steps 2 + 3 for EVERY checked chat message, whichever protocol carried it
+# (P1 WebSocket below, P2 HTTP in http_protocol.py). One shared function
+# means both protocols save and route messages in exactly the same way.
+# ---------------------------------------------------------------------------
+async def route_message(msg: dict) -> None:
+    # Step 2 — SAVE.
+    # TODO (Habiba H1): `if not db.save_message(msg): return` -> a duplicate
+    # (resend) is not delivered again; the caller still acks it
+    # (see docs/decisions.md section 4).
+
+    # Step 3 — DELIVER.
+    # TODO (Aly A5): if msg["groupId"] is set, send to every group member.
+    delivered = await manager.send_to(msg["to"], msg)
+    if not delivered:
+        # Receiver offline: once Habiba's DB saves it in step 2, they
+        # get it through offline sync when they reconnect.
+        print(f"    {msg['from']} -> {msg['to']}: receiver offline")
+
+
+# ---------------------------------------------------------------------------
+# Protocol 2 (Fatema, F2): HTTP POST /send + SSE /events + GET /missed
+# ---------------------------------------------------------------------------
+app.include_router(http_protocol.make_router(manager, route_message))
+
+
+# ---------------------------------------------------------------------------
+# Protocol 1 — WebSocket endpoint: one copy of this function runs for EACH
+# connected phone
 # ---------------------------------------------------------------------------
 @app.websocket("/ws/{username}")
 async def chat_socket(ws: WebSocket, username: str):
@@ -53,17 +81,8 @@ async def chat_socket(ws: WebSocket, username: str):
                 await ws.send_text(protocol.encode(protocol.make_error(err, username)))
                 continue
 
-            # Step 2 — SAVE.
-            # TODO (Habiba H1): `if not db.save_message(msg): duplicate -> skip
-            # step 3, but still ack` (see docs/decisions.md section 4).
-
-            # Step 3 — DELIVER.
-            # TODO (Aly A5): if msg["groupId"] is set, send to every group member.
-            delivered = await manager.send_to(msg["to"], msg)
-            if not delivered:
-                # Receiver offline: once Habiba's DB saves it in step 2, they
-                # get it through offline sync when they reconnect.
-                print(f"    {username} -> {msg['to']}: receiver offline")
+            # Steps 2 + 3 — SAVE and DELIVER (shared with Protocol 2).
+            await route_message(msg)
 
             # Step 4 — ACK (Fatema, F3), always LAST: tells the sender's phone
             # to stop resending this msgId. Acking before delivering can lose
