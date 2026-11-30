@@ -1,0 +1,11 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Database (create it with a script instead)
+chat.db
+
+# OS / tools
+.DS_Store
+.claude/
