@@ -49,6 +49,15 @@ class DecodeTests(unittest.TestCase):
         msg = good_chat(body="مرحبا 👋")
         self.assertEqual(p.decode(p.encode(msg).encode("utf-8")), msg)
 
+    def test_sender_overrides_from(self):
+        msg = p.decode(json.dumps(good_chat(**{"from": "someone_else"})), sender="fatema")
+        self.assertEqual(msg["from"], "fatema")
+
+    def test_sender_fills_missing_from(self):
+        msg = good_chat()
+        del msg["from"]
+        self.assertEqual(p.decode(json.dumps(msg), sender="fatema")["from"], "fatema")
+
     def test_not_json(self):
         self.assertRejected("hello", "BAD_JSON")
 

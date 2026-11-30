@@ -13,7 +13,7 @@
  *   ChatProtocol.on("status",  fn)                -> fn("connecting" | "open" | "closed")
  *   ChatProtocol.disconnect()
  *
- * NOTE: function names are a PROPOSAL until agreed with Zeina (Z2).
+ * These function names are fixed in docs/decisions.md.
  * NOT done here on purpose (other members' tasks):
  *   - auto-reconnect + requesting missed messages  -> Zeina Z3
  *   - dropping duplicate incoming messages by msgId -> Zeina Z4
@@ -64,14 +64,14 @@
   }
 
   /*
-   * WebSocket address of the server.
-   * OPEN QUESTION (Aly A3 / Habiba H3): how the server learns who we are.
-   * For now the username is sent as ?user=... — change ONLY this function
-   * once the team decides.
+   * WebSocket address of the server: /ws/{username} (Aly's endpoint in
+   * server/main.py). The username in the path tells the server who we are
+   * (see docs/decisions.md). location.host = the laptop's IP:port that
+   * served this page.
    */
   function buildWsUrl(user) {
     const scheme = global.location.protocol === "https:" ? "wss:" : "ws:";
-    return `${scheme}//${global.location.host}/ws?user=${encodeURIComponent(user)}`;
+    return `${scheme}//${global.location.host}/ws/${encodeURIComponent(user)}`;
   }
 
   // ---- Public API ----------------------------------------------------------

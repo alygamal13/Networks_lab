@@ -65,10 +65,13 @@ def _is_non_empty_str(value: Any) -> bool:
 # Decoding + validation (incoming messages)
 # ---------------------------------------------------------------------------
 
-def decode(raw: Union[str, bytes]) -> Message:
+def decode(raw: Union[str, bytes], sender: Optional[str] = None) -> Message:
     """Turn raw text received from the network into a CHECKED chat message.
 
-    Steps: size check -> JSON parse -> field/type rules.
+    Steps: size check -> JSON parse -> set "from" -> field/type rules.
+    `sender` is the username that owns the connection the message came on.
+    When given, it REPLACES whatever "from" the client wrote, so a client
+    can never pretend to be someone else.
     Raises ProtocolError if anything is wrong, so the caller can reply
     with make_error(...) instead of crashing.
     """
@@ -89,7 +92,11 @@ def decode(raw: Union[str, bytes]) -> Message:
     if not isinstance(msg, dict):
         raise ProtocolError("BAD_JSON", "message must be a JSON object")
 
-    # 3) Check the rules of the format.
+    # 3) The server decides who the sender is, not the client.
+    if sender is not None:
+        msg["from"] = sender
+
+    # 4) Check the rules of the format.
     validate_chat(msg)
     return msg
 

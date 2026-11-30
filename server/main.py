@@ -13,7 +13,6 @@ Run (from the /server folder):
     python main.py
 """
 
-import json
 import socket
 from pathlib import Path
 
@@ -21,6 +20,7 @@ import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
+import protocol  # message format rules (Fatema, F1/F3)
 from connection_manager import ConnectionManager
 
 PORT = 8000
@@ -43,29 +43,32 @@ async def chat_socket(ws: WebSocket, username: str):
             # something; all other phones keep being served meanwhile.
             raw = await ws.receive_text()
 
-            # Reject anything that isn't a valid JSON object with a receiver,
-            # instead of crashing this connection.
+            # Step 1 — CHECK (Fatema, F1): the message must follow our format
+            # (docs/protocols.md). decode() also sets "from" to the owner of
+            # this connection, so a client can never pretend to be someone else.
+            # A bad message gets an "error" reply instead of crashing this connection.
             try:
-                msg = json.loads(raw)
-            except json.JSONDecodeError:
-                await ws.send_json({"type": "error", "body": "invalid JSON"})
-                continue
-            if not isinstance(msg, dict) or not msg.get("to"):
-                await ws.send_json({"type": "error", "body": "missing 'to' field"})
+                msg = protocol.decode(raw, sender=username)
+            except protocol.ProtocolError as err:
+                await ws.send_text(protocol.encode(protocol.make_error(err, username)))
                 continue
 
-            # The sender is whoever owns this connection — never trust
-            # a "from" value typed by the client.
-            msg["from"] = username
+            # Step 2 — SAVE.
+            # TODO (Habiba H1): `if not db.save_message(msg): duplicate -> skip
+            # step 3, but still ack` (see docs/decisions.md section 4).
 
+            # Step 3 — DELIVER.
+            # TODO (Aly A5): if msg["groupId"] is set, send to every group member.
             delivered = await manager.send_to(msg["to"], msg)
             if not delivered:
-                # TODO (Habiba H1/H2): save to the DB so the receiver gets it
-                # through offline sync when they reconnect.
+                # Receiver offline: once Habiba's DB saves it in step 2, they
+                # get it through offline sync when they reconnect.
                 print(f"    {username} -> {msg['to']}: receiver offline")
 
-            # TODO (Fatema F3): send an ACK back to the sender.
-            # TODO (Aly A5): if msg has "groupId", send to every group member.
+            # Step 4 — ACK (Fatema, F3), always LAST: tells the sender's phone
+            # to stop resending this msgId. Acking before delivering can lose
+            # messages (docs/decisions.md section 4).
+            await ws.send_text(protocol.encode(protocol.make_ack(msg["msgId"], username)))
 
     except WebSocketDisconnect:
         pass  # normal: the phone closed the page or lost Wi-Fi
