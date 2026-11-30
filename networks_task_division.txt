@@ -1,0 +1,177 @@
+NETWORKS PROJECT (CSEN 503 - Winter 2026) - TASK DIVISION
+Team: Fatema, Aly, Zeina, Habiba
+=====================================================================
+
+
+1. TASK DIVISION (ABOUT 25% EACH)
+---------------------------------------------------------------------
+
+ALY - Server core and performance
+  A1  Create the GitHub repo, folder structure (/server, /client, /docs)
+      and README skeleton.
+  A2  Network setup: run the server on the laptop's Wi-Fi IP so phones
+      can connect; document the setup steps.
+  A3  Core server: accept multiple clients at once, keep a list of
+      online users, route messages A -> B.
+  A4  Graceful disconnect: one client leaving doesn't affect the others.
+  A5  Group chat fan-out on the server (extra feature 1, server side).
+  A6  Performance tests: latency, near vs far from the router,
+      1 vs 4 clients.
+  A7  Write the report sections on network/link and transport layers
+      and performance results.
+
+FATEMA - Application protocols
+  F1  Protocol 1: WebSocket with the custom JSON format
+      (server and client side).
+  F2  Protocol 2: HTTP POST for sending and SSE/long-polling for receiving.
+  F3  Server-side ACKs: confirm every message was received.
+  F4  Group messages working in both protocols.
+  F5  Protocol switch in the client (toggle to choose protocol 1 or 2).
+  F6  Protocol 1 vs 2 comparison test (latency and message size).
+  F7  Write the report section on application-layer protocols.
+
+ZEINA - Client UI and sync
+  Z1  Mobile-friendly chat UI: contact list and a separate chat log per
+      user (start with fake data).
+  Z2  Connect the UI to the protocols: send, receive, display,
+      "delivered" tick.
+  Z3  Auto-reconnect and offline sync: when back online, request the
+      missed messages.
+  Z4  Client-side duplicate filtering by msgId.
+  Z5  Register/login screens and the group chat view
+      (extra features, UI side).
+  Z6  Write the report section on client design and offline sync.
+
+HABIBA - Database, metrics and report
+  H1  SQLite database: users, messages and groups tables; save every
+      message.
+  H2  "Get missed messages" query: everything after a given msgId.
+  H3  User registration/login backend and full chat history
+      (extra feature 2).
+  H4  Server metrics dashboard: active connections, messages/sec,
+      bytes/sec, totals.
+  H5  Comparison test for an extra feature: history from DB vs memory,
+      or group with 2 vs 4 members.
+  H6  Write the report section on extra features; final edit of the
+      3-page PDF and printing.
+
+
+2. WHO DEPENDS ON WHOM
+---------------------------------------------------------------------
+  Task            Waits for
+  -------------   ------------------------------------------------
+  F1, F2          Aly A3
+  F3              Aly A3 + Habiba H1
+  F4              Aly A5
+  F5              Zeina Z1
+  Z2              Fatema F1
+  Z3              Habiba H2 + Fatema F3
+  Z5              Habiba H3 + Aly A5
+  H1, H2          The agreed message format (day 1)
+  H4              Aly A3
+  A6, F6, H5      The working system (Fatema F2 + Zeina Z2)
+  H6              Everyone's report sections (A7, F7, Z6)
+
+Can start on day 1 without waiting: A1, A2, A3, Z1, H1.
+Critical path: Aly A3 -> Fatema F1 -> Zeina Z2 -> tests -> final report.
+
+
+3. SUGGESTED TIMELINE
+---------------------------------------------------------------------
+  Week 1  A1-A3, Z1, H1        -> basic server, UI mockup, DB ready
+  Week 2  F1, F3, Z2, H2, A4   -> working chat on Protocol 1
+  Week 3  F2, F5, Z3, Z4, H4   -> Protocol 2, offline sync, metrics
+  Week 4  A5, F4, H3, Z5       -> group chat and registration
+  Week 5  A6, F6, H5           -> performance tests; everyone writes
+                                  their report section
+  Week 6  H6 final PDF; mock oral defense; 3+ demo rehearsals
+
+
+=====================================================================
+4. FATEMA'S TASK - STEP BY STEP
+=====================================================================
+
+IN SHORT
+  Fatema owns the rules for how a message travels between a phone and
+  the server, built in two ways the client can switch between:
+    Protocol 1 (P1): send and receive over one WebSocket, custom JSON.
+    Protocol 2 (P2): send with HTTP POST, receive with an SSE stream.
+  Plus: ACKs for every message, group messages over both protocols,
+  P1 vs P2 measurements, and the protocols section of the report.
+
+STEP 0 - AGREE WITH THE TEAM ON DAY 1 (before any code)
+  1. Message format { msgId, type, from, to, groupId, timestamp, body }
+     with EVERYONE (Habiba's H1 tables are built from it).
+     Propose the type values (e.g. chat, ack, error) and whether "to"
+     is null for group messages.
+  2. Who creates msgId. Recommended: the client creates a UUID, so a
+     resent message keeps the same ID and the DB rejects the duplicate.
+     Affects Habiba (primary key) and Zeina (Z4 duplicate filter).
+  3. Where Aly's work stops and Fatema's starts. Ask Aly:
+     - Does A3 write the /ws endpoint, or give Fatema a list of
+       connections plus a routing function to call?
+     - Routing must work with ANY protocol: a P1 user must be able to
+       message a P2 user (e.g. Aly provides deliver(user, message),
+       which pushes over WebSocket or SSE depending on the user).
+  4. The functions Fatema gives Zeina (Z2 waits for them), e.g.
+     send(msg), onMessage(callback), onAck(callback), connect(protocol).
+
+STEPS IN ORDER
+  #   Step                                                Task   Can start?
+  --  --------------------------------------------------  -----  ----------------------
+  1   Write docs/protocols.md: message types, a full      F1/F2  Now
+      example of each, the ACK rule, endpoints
+      (e.g. /ws, POST /send, GET /events)
+  2   Server module (e.g. server/protocol.py) that        F1     Now
+      checks incoming messages (fields, types) and
+      builds ack/error replies
+  3   Client module (e.g. client/protocol.js) with the    F1     Now (dummy server)
+      agreed functions, P1 version only
+  4   Connect P1 to Aly's real server:                    F1     WAIT: Aly A3
+      WebSocket endpoint -> check -> route
+  5   ACKs: server saves the message -> sends ack with    F3     WAIT: Aly A3 +
+      its msgId. Client resends if no ACK within N sec;          Habiba H1
+      a duplicate is dropped by the DB but STILL ACKed.          (save function)
+      Together: no loss, no duplicates.
+  6   P2: POST /send (the HTTP response is the ACK) and   F2     WAIT: Aly A3
+      GET /events as an SSE stream, through the same
+      routing function
+  7   Add P2 to protocol.js behind the same functions,    F2     After step 6
+      so Zeina's UI doesn't care which protocol is used
+  8   Protocol toggle in the UI                           F5     WAIT: Zeina Z1
+  9   Group messages over both protocols: send with       F4     WAIT: Aly A5
+      groupId, server fans the message out
+  10  Comparison script: average latency (send -> ACK,    F6     WAIT: Fatema F2 +
+      and A -> B) and bytes per message for N messages;          Zeina Z2
+      graphs with matplotlib
+  11  Report section: both protocols, why chosen, ACK     F7     After step 10,
+      design, results from step 10                               then send to Habiba H6
+
+WHO IS WAITING ON FATEMA
+  Zeina Z2 waits for F1.
+  Zeina Z3 waits for F3.
+  Aly A6 and Habiba H5 wait for F2.
+  Habiba H6 waits for F7.
+  Fatema is on the critical path: do steps 1-3 in week 1 while waiting
+  for A3.
+
+GAPS IN THE PLAN TO RAISE WITH THE TEAM
+  - Over which protocol does Z3 ask for missed messages? Probably a
+    request Fatema defines (a "sync" type or GET /missed?after=msgId).
+    Agree with Zeina and Habiba.
+  - SSE can resend missed messages on its own: the browser's EventSource
+    sends Last-Event-ID when it reconnects. If msgId is sent as the
+    event ID, P2 gets offline sync almost for free. Tell Zeina (overlaps
+    with Z3).
+  - SSE vs long-polling: recommended SSE (simpler, server can push,
+    built into the browser). Confirm with the team.
+
+ORAL DEFENSE - WHAT FATEMA MUST EXPLAIN
+  - WebSocket = one connection that stays open both ways; HTTP = one
+    request, one response; SSE fills the push gap for P2.
+  - The message format, field by field.
+  - How ACK + resend + msgId as primary key prevents lost and
+    duplicated messages.
+  - How FastAPI's async/await serves many phones at once.
+  - The comparison numbers and WHY P2 is heavier (HTTP headers on every
+    message).
