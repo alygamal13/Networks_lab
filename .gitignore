@@ -1,11 +1,21 @@
 # Python
-.venv/
 __pycache__/
-*.pyc
+*.py[cod]
+venv/
+.venv/
+env/
 
-# Database (create it with a script instead)
-chat.db
+# Database file (rebuild it with server/create_tables.py instead)
+*.db
 
-# OS / tools
+# Editors / OS
+.vscode/
+.idea/
 .DS_Store
+Thumbs.db
+
+# Secrets
+.env
+
+# Local Claude Code settings
 .claude/
