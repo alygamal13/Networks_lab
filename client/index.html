@@ -1,73 +1,20 @@
 <!DOCTYPE html>
 <!--
-  TEMPORARY test page (Aly, A2/A3).
-  Purpose: prove a phone can reach the server and that messages are routed.
-  Zeina replaces this with the real chat UI (task Z1/Z2).
+  TEMPORARY start page (Aly, A2).
+  Phones open http://<laptop-IP>:8000/ and land here.
+  It forwards to Fatema's protocol test page, which uses our message format
+  (docs/protocols.md). Zeina replaces this with the real chat UI (Z1/Z2).
 -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Chat server test</title>
-  <style>
-    body  { font-family: sans-serif; padding: 16px; max-width: 480px; margin: auto; }
-    input { padding: 8px; margin: 4px 0; width: 100%; box-sizing: border-box; }
-    button{ padding: 8px 16px; margin: 4px 0; }
-    #log  { padding-left: 18px; }
-  </style>
+  <meta http-equiv="refresh" content="0; url=test_protocol.html">
+  <title>Chat server</title>
 </head>
-<body>
+<body style="font-family: sans-serif; padding: 16px">
   <h2>Server reached ✅</h2>
-
-  <input id="me" placeholder="Your name">
-  <button id="connectBtn">Connect</button>
-  <p id="statusText">Not connected</p>
-
-  <input id="to"   placeholder="Send to (name)">
-  <input id="body" placeholder="Message">
-  <button id="sendBtn">Send</button>
-
-  <ul id="log"></ul>
-
-<script>
-  const $ = (id) => document.getElementById(id);
-  let ws = null;
-
-  // Escape text before putting it in the page (stops HTML injection).
-  function escapeHtml(text) {
-    const div = document.createElement("div");
-    div.textContent = text;
-    return div.innerHTML;
-  }
-
-  function addLine(html) {
-    $("log").insertAdjacentHTML("beforeend", `<li>${html}</li>`);
-  }
-
-  function connect() {
-    const me = $("me").value.trim();
-    if (!me) return alert("Enter your name first");
-    // location.host = the laptop's IP:port this page was loaded from.
-    ws = new WebSocket(`ws://${location.host}/ws/${encodeURIComponent(me)}`);
-    ws.onopen  = () => $("statusText").textContent = "Connected as " + me;
-    ws.onclose = () => $("statusText").textContent = "Disconnected";
-    ws.onmessage = (event) => {
-      const m = JSON.parse(event.data);
-      if (m.type === "error") addLine(`<i>server error: ${escapeHtml(m.body)}</i>`);
-      else addLine(`<b>${escapeHtml(m.from)}:</b> ${escapeHtml(m.body)}`);
-    };
-  }
-
-  function send() {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return alert("Not connected");
-    const msg = { type: "MSG", to: $("to").value.trim(), body: $("body").value };
-    ws.send(JSON.stringify(msg));
-    addLine(`<i>me → ${escapeHtml(msg.to)}:</i> ${escapeHtml(msg.body)}`);
-    $("body").value = "";
-  }
-
-  $("connectBtn").onclick = connect;
-  $("sendBtn").onclick = send;
-</script>
+  <p>Opening the test page… If nothing happens,
+     <a href="test_protocol.html">tap here</a>.</p>
 </body>
 </html>
