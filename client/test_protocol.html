@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- THROWAWAY test page for protocol.js (P1). The real UI is Zeina's (Z1/Z2). -->
+<!-- TEMPORARY test page for client/protocol.js (Fatema). Open http://<laptop-IP>:8000/test_protocol.html. The real UI is Zeina's (Z1/Z2). -->
 <html>
 <head>
   <meta charset="utf-8">
@@ -28,7 +28,7 @@
   <div>Pending (not acked): <span id="pending">0</span></div>
   <div id="log"></div>
 
-  <script src="/client/protocol.js"></script>
+  <script src="protocol.js"></script>
   <script>
     const $ = (id) => document.getElementById(id);
     const log = (line) => { $("log").textContent += line + "\n"; $("pending").textContent = ChatProtocol.pendingCount(); };

@@ -1,15 +1,15 @@
 # Application-Layer Protocols (Fatema — F1, F2, F3)
 
-> **Status: DRAFT.** Everything marked **[PROPOSAL]** still needs team agreement
-> (see `docs/open_questions.md`). Nothing here is final until the team agrees.
+> How the protocols connect to the rest of the server (who owns what, the order
+> of steps, offline sync) is in `docs/decisions.md`.
 
 We support two application-layer protocols. Both carry **the same JSON message**;
 they only differ in *how* the message travels.
 
 | | Protocol 1 (P1) | Protocol 2 (P2) |
 |---|---|---|
-| Send | WebSocket frame | HTTP `POST /send` |
-| Receive | Same WebSocket (server pushes) | SSE stream `GET /events` |
+| Send | WebSocket frame | HTTP `POST /send/{username}` |
+| Receive | Same WebSocket (server pushes) | SSE stream `GET /events/{username}` |
 | Connection | One long-lived, two-way TCP connection | Short request for each send + one long-lived one-way stream |
 | ACK | `ack` message on the WebSocket | The HTTP response of the POST |
 
@@ -23,9 +23,9 @@ and easy to check.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `msgId` | string (UUID v4) | Unique ID of the message. **[PROPOSAL]** created by the sender's client. |
+| `msgId` | string (UUID v4) | Unique ID of the message, created by the sender's client (phone). A resend keeps the same ID. |
 | `type` | string | `chat`, `ack` or `error` |
-| `from` | string | Username of the sender (`"server"` for ack/error) |
+| `from` | string | Username of the sender (`"server"` for ack/error). The server overwrites it with the connection's username. |
 | `to` | string or null | Receiver username (private chat). `null` for group messages. |
 | `groupId` | string or null | Group ID (group chat). `null` for private messages. |
 | `timestamp` | integer | Milliseconds since 1970 (Unix epoch) when the message was created |
@@ -92,9 +92,10 @@ Error codes: `BAD_JSON`, `TOO_LARGE`, `MISSING_FIELD`, `BAD_TYPE`, `BAD_FIELD`.
 
 ## 3. Protocol 1 — WebSocket (F1)
 
-- Endpoint **[PROPOSAL]**: `ws://<laptop-IP>:8000/ws`
-- How the server learns who the user is: **OPEN QUESTION** (Aly A3 / Habiba H3).
-  The client code keeps this in one place (`buildWsUrl`) so it is easy to change.
+- Endpoint: `ws://<laptop-IP>:8000/ws/{username}` (Aly's endpoint in `server/main.py`,
+  which calls `protocol.decode` and `protocol.make_ack` from `server/protocol.py`).
+- The username in the path tells the server who the user is (login tokens come
+  later with Habiba's H3). The client builds this URL in one place (`buildWsUrl`).
 - Each WebSocket **text frame = exactly one JSON message** (no extra framing
   needed: WebSocket already separates messages for us, unlike raw TCP).
 - Client → server: `chat`. Server → client: `chat` (incoming), `ack`, `error`.
@@ -102,21 +103,23 @@ Error codes: `BAD_JSON`, `TOO_LARGE`, `MISSING_FIELD`, `BAD_TYPE`, `BAD_FIELD`.
 ```
 Phone A                 Server                  Phone B
    |--- chat (msgId=X) --->|                        |
-   |                       |-- save in DB           |
-   |<----- ack (X) --------|                        |
+   |                       |-- check, save in DB    |
    |                       |--- chat (msgId=X) ---->|
+   |<----- ack (X) --------|                        |
 ```
 
-## 4. Protocol 2 — HTTP POST + SSE (F2) — to be implemented after A3
+## 4. Protocol 2 — HTTP POST + SSE (F2) — to do
 
-- Send **[PROPOSAL]**: `POST /send`, body = the chat JSON.
+- Send: `POST /send/{username}`, body = the chat JSON.
   Response `200` + the `ack` JSON, or `400` + the `error` JSON.
   The HTTP response **is** the ACK (no separate ack message needed).
-- Receive **[PROPOSAL]**: `GET /events` → SSE stream (`text/event-stream`).
+- Receive: `GET /events/{username}` → SSE stream (`text/event-stream`).
   Each event: `id: <msgId>` + `data: <chat JSON>`.
   Sending `msgId` as the SSE `id` means the browser automatically sends
-  `Last-Event-ID` when it reconnects — useful for offline sync (to discuss with Zeina, Z3).
-- Why SSE and not long-polling **[PROPOSAL]**: built into the browser
+  `Last-Event-ID` when it reconnects.
+- The SSE connection is stored in Aly's `ConnectionManager` like a WebSocket (it has
+  the same `accept` / `send_json` / `close` methods), so P1 and P2 users can chat.
+- Why SSE and not long-polling: built into the browser
   (`EventSource`), one open connection, server can push immediately.
 
 ## 5. Why two protocols are interesting to compare (F6)
