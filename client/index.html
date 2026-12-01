@@ -1,20 +1,126 @@
 <!DOCTYPE html>
 <!--
-  TEMPORARY start page (Aly, A2).
-  Phones open http://<laptop-IP>:8000/ and land here.
-  It forwards to Fatema's protocol test page, which uses our message format
-  (docs/protocols.md). Zeina replaces this with the real chat UI (Z1/Z2).
+  index.html
+  The whole client is one page with three parts:
+    1. login screen
+    2. main layout: chat list (left) + open chat (right)
+       On a phone only one of the two is visible at a time.
+    3. "new group" dialog
+  All behaviour lives in js/ (entry point: js/main.js).
 -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="0; url=test_protocol.html">
-  <title>Chat server</title>
+  <!-- Without this line phones render the page zoomed out and tiny. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f5f56">
+  <title>LAN Chat</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230f5f56'/%3E%3Cpath d='M6 7h12v8H9l-3 3z' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+  <!-- Fatema's protocol layer (window.ChatProtocol). Must load before main.js. -->
+  <script src="protocol.js"></script>
+  <script type="module" src="js/main.js"></script>
 </head>
-<body style="font-family: sans-serif; padding: 16px">
-  <h2>Server reached ✅</h2>
-  <p>Opening the test page… If nothing happens,
-     <a href="test_protocol.html">tap here</a>.</p>
+<body>
+  <!-- 1. Login / register -->
+  <section id="login-screen" class="login-screen" hidden>
+    <form id="login-form" class="login-card" novalidate>
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M4 5h16v10H8l-4 4z"/></svg>
+      </div>
+      <h1>LAN Chat</h1>
+      <p class="muted">Messages over your local Wi-Fi</p>
+
+      <label for="login-username">Username</label>
+      <input id="login-username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20">
+
+      <label for="login-password">Password</label>
+      <input id="login-password" type="password" autocomplete="current-password">
+
+      <p id="login-error" class="form-error" hidden></p>
+
+      <button type="submit" id="login-btn" class="btn primary">Log in</button>
+      <button type="button" id="register-btn" class="btn ghost">Create account</button>
+    </form>
+  </section>
+
+  <!-- 2. Main layout -->
+  <div id="main" class="layout" hidden>
+    <!-- Chat list -->
+    <section class="pane list-pane">
+      <header class="bar">
+        <span id="me-avatar" class="avatar"></span>
+        <div class="bar-text">
+          <strong id="me-name"></strong>
+          <span id="conn-status" class="conn-status"></span>
+        </div>
+        <button id="new-group-btn" class="icon-btn" title="New group" aria-label="New group">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button id="logout-btn" class="icon-btn" title="Log out" aria-label="Log out">
+          <svg viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg>
+        </button>
+      </header>
+
+      <div class="protocol-row">
+        <label for="protocol-select">Protocol</label>
+        <select id="protocol-select"></select>
+      </div>
+
+      <form id="start-chat" class="start-chat">
+        <input id="start-chat-input" placeholder="Start a chat: type a username" autocapitalize="none" spellcheck="false" maxlength="20" enterkeyhint="go">
+      </form>
+
+      <div id="conn-banner" class="banner" hidden></div>
+
+      <ul id="chat-list" class="chat-list"></ul>
+      <p id="empty-list" class="empty" hidden>No other users yet. Ask your teammates to create accounts.</p>
+    </section>
+
+    <!-- Open chat -->
+    <section class="pane chat-pane">
+      <div id="no-chat" class="no-chat">Pick a chat to start messaging</div>
+
+      <div id="chat-view" class="chat-view" hidden>
+        <header class="bar">
+          <button id="back-btn" class="icon-btn back-btn" aria-label="Back to chats">
+            <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+          </button>
+          <span id="chat-avatar" class="avatar"></span>
+          <div class="bar-text">
+            <strong id="chat-title"></strong>
+            <span id="chat-subtitle" class="subtitle"></span>
+          </div>
+        </header>
+
+        <ol id="messages" class="messages" aria-live="polite"></ol>
+
+        <form id="composer" class="composer">
+          <input id="message-input" autocomplete="off" placeholder="Message" maxlength="2000" enterkeyhint="send">
+          <button type="submit" class="send-btn" aria-label="Send">
+            <svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-7z"/></svg>
+          </button>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <!-- 3. New group dialog -->
+  <div id="group-dialog" class="overlay" hidden>
+    <form id="group-form" class="sheet">
+      <h2>New group</h2>
+      <label for="group-name">Group name</label>
+      <input id="group-name" maxlength="40">
+      <p class="label">Members</p>
+      <div id="group-members" class="member-list"></div>
+      <p id="group-error" class="form-error" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" id="group-cancel" class="btn ghost">Cancel</button>
+        <button type="submit" class="btn primary">Create</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>
