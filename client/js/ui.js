@@ -334,14 +334,34 @@ export function bindUi(h) {
     if (handlers.startChat(input.value.trim())) input.value = "";
   });
 
-  $("composer").addEventListener("submit", (e) => {
+  const composerForm = $("composer");
+  const msgBox = $("message-input");
+
+  // The box grows with the text, up to the max-height set in style.css.
+  const autoGrow = () => {
+    msgBox.style.height = "auto";
+    msgBox.style.height = msgBox.scrollHeight + "px";
+  };
+  msgBox.addEventListener("input", autoGrow);
+
+  // Computer: Enter sends, Shift+Enter makes a new line.
+  // Phone (touch screen): Enter makes a new line, the Send button sends.
+  const isTouch = window.matchMedia("(pointer: coarse)").matches;
+  msgBox.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !isTouch && !e.isComposing) {
+      e.preventDefault();
+      composerForm.requestSubmit();
+    }
+  });
+
+  composerForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    const input = $("message-input");
-    const text = input.value.trim();
-    if (!text) return;
+    const text = msgBox.value;       // sent exactly as typed, no trim
+    if (!text.trim()) return;        // only blank messages are rejected
     handlers.send(text);
-    input.value = "";
-    input.focus();
+    msgBox.value = "";
+    autoGrow();
+    msgBox.focus();
   });
 
   // When the phone keyboard opens, the message area gets shorter. If the
