@@ -48,12 +48,26 @@ async def route_message(msg: dict) -> None:
         return
 
     # Step 3 — DELIVER.
-    # TODO (Aly A5): if msg["groupId"] is set, send to every group member.
-    delivered = await manager.send_to(msg["to"], msg)
-    if not delivered:
-        # Receiver offline: it is already saved in step 2, so they get it
-        # through offline sync (db.get_missed) when they reconnect.
-        print(f"    {msg['from']} -> {msg['to']}: receiver offline")
+    # A message has EITHER "to" (private) OR "groupId" (group); protocol.py
+    # guarantees exactly one is set. So the receivers are either one user
+    # or every member of the group (Aly, A5 — group fan-out).
+    if msg["groupId"] is not None:
+        # Group: ask Habiba's DB who is in the group, and skip the sender
+        # (their own phone already shows the message they wrote).
+        receivers = [m for m in db.get_group_members(msg["groupId"])
+                     if m != msg["from"]]
+    else:
+        receivers = [msg["to"]]
+
+    # Send to each receiver one after the other. send_to() never raises:
+    # a dead connection only removes THAT user (A4), so one broken phone
+    # can't stop the message from reaching the other members.
+    for receiver in receivers:
+        delivered = await manager.send_to(receiver, msg)
+        if not delivered:
+            # Receiver offline: it is already saved in step 2, so they get it
+            # through offline sync (db.get_missed) when they reconnect.
+            print(f"    {msg['from']} -> {receiver}: receiver offline")
 
 
 # ---------------------------------------------------------------------------
