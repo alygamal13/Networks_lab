@@ -183,11 +183,24 @@ export function isUnknownSender(msg) {
 /* ---------- remembering what I have read ---------- */
 
 // Per user, in this browser: chatKey -> timestamp of the newest message I have read.
+// "__since" is set the first time this user logs in on this browser: everything
+// older than that counts as already read, so a first login doesn't show a
+// huge unread badge for the whole history.
 const readKey = () => `lastRead:${state.me}`;
+
+function readMap() {
+  let all = loadJSON(localStorage, readKey(), null);
+  if (!all) {
+    all = { __since: Date.now() };
+    saveJSON(localStorage, readKey(), all);
+  }
+  return all;
+}
 
 function lastReadOf(key) {
   if (!state.me) return 0;
-  return loadJSON(localStorage, readKey(), {})[key] ?? 0;
+  const all = readMap();
+  return all[key] ?? all.__since ?? 0;
 }
 
 /**
@@ -196,7 +209,7 @@ function lastReadOf(key) {
  */
 function readUpTo(key, ts) {
   if (!state.me) return;
-  const all = loadJSON(localStorage, readKey(), {});
+  const all = readMap();
   if ((all[key] ?? 0) < ts) {
     all[key] = ts;
     saveJSON(localStorage, readKey(), all);
@@ -211,7 +224,7 @@ function markRead(key) {
   const log = state.chats.get(key);
   if (!state.me || !log || log.length === 0) return;
   const newest = log[log.length - 1].timestamp ?? 0;
-  const all = loadJSON(localStorage, readKey(), {});
+  const all = readMap();
   if ((all[key] ?? 0) >= newest) return;
   all[key] = newest;
   saveJSON(localStorage, readKey(), all);
@@ -230,6 +243,8 @@ export function setOpenChat(key) {
 
 export function setConnection(status) {
   state.connection = status;
+  // First connection of this user on this browser: start remembering what has been read.
+  if (status === "online" && state.me) readMap();
   emit("connection");
 }
 
