@@ -99,6 +99,9 @@ export function receiveMessage(msg, countUnread = true) {
   const copy = { ...msg, status: msg.from === state.me ? "sent" : "received" };
   const key = insertIntoChat(copy);
 
+  // If I wrote this message, I had read everything in that chat before it.
+  if (msg.from === state.me) readUpTo(key, msg.timestamp ?? 0);
+
   // Count as unread if it's from someone else, that chat isn't open, and it's newer
   // than the last message I read in that chat (remembered across logins).
   if (countUnread && msg.from !== state.me && state.openChat !== key && (msg.timestamp ?? 0) > lastReadOf(key)) {
@@ -185,6 +188,22 @@ const readKey = () => `lastRead:${state.me}`;
 function lastReadOf(key) {
   if (!state.me) return 0;
   return loadJSON(localStorage, readKey(), {})[key] ?? 0;
+}
+
+/**
+ * Replying to a chat means I have read it up to that moment: remember that
+ * time, and count as unread only the messages from others that are newer.
+ */
+function readUpTo(key, ts) {
+  if (!state.me) return;
+  const all = loadJSON(localStorage, readKey(), {});
+  if ((all[key] ?? 0) < ts) {
+    all[key] = ts;
+    saveJSON(localStorage, readKey(), all);
+  }
+  const log = state.chats.get(key) || [];
+  const newer = log.filter((m) => m.from !== state.me && (m.timestamp ?? 0) > ts).length;
+  state.unread.set(key, newer);
 }
 
 /** Remember that I have read everything currently in this chat. */
