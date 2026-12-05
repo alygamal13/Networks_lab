@@ -164,10 +164,8 @@ async function fetchMissed() {
   }
   fetchingMissed = true;
   try {
-    // First load (no lastMsgId yet) = the full history: show it, but don't count it as unread.
-    const fullHistory = state.lastMsgId === null;
     const messages = await api.getMissed(state.me, state.lastMsgId);
-    for (const msg of messages) handleChat(msg, true, !fullHistory);
+    for (const msg of messages) handleChat(msg, true);
     caughtUp = true;
   } catch (err) {
     console.warn("missed messages not available:", err.message);
