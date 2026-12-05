@@ -164,8 +164,10 @@ async function fetchMissed() {
   }
   fetchingMissed = true;
   try {
+    // First load (no lastMsgId yet) = the full history: show it, but don't count it as unread.
+    const fullHistory = state.lastMsgId === null;
     const messages = await api.getMissed(state.me, state.lastMsgId);
-    for (const msg of messages) handleChat(msg, true);
+    for (const msg of messages) handleChat(msg, true, !fullHistory);
     caughtUp = true;
   } catch (err) {
     console.warn("missed messages not available:", err.message);
@@ -195,7 +197,7 @@ function isValidChat(m) {
  * Every chat message, live or from "missed messages", comes through here.
  * fromHistory = true when it came from the "missed messages" request.
  */
-function handleChat(msg, fromHistory = false) {
+function handleChat(msg, fromHistory = false, countUnread = true) {
   if (!running) return;
   if (!isValidChat(msg)) {
     console.warn("ignored malformed message:", msg);
@@ -208,7 +210,7 @@ function handleChat(msg, fromHistory = false) {
   // failed, moving lastMsgId forward would skip the gap forever.
   if (fromHistory || caughtUp) state.lastMsgId = msg.msgId;
 
-  receiveMessage(msg); // drops it if this msgId is already on screen
+  receiveMessage(msg, countUnread); // drops it if this msgId is already on screen
 }
 
 /** protocol.js: on("ack", (msgId, rttMs)) = the server stored my message. */
