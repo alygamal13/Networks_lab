@@ -10,6 +10,7 @@
  *  - Messages are sorted by the sender's timestamp, which travels inside
  *    the message, so every phone (and every reload) shows the same order.
  */
+import { loadJSON, saveJSON } from "./utils.js";
 
 export const state = {
   me: null,              // logged-in username
@@ -98,10 +99,13 @@ export function receiveMessage(msg, countUnread = true) {
   const copy = { ...msg, status: msg.from === state.me ? "sent" : "received" };
   const key = insertIntoChat(copy);
 
-  // Count as unread if it's from someone else, that chat isn't open, and it isn't the first full history load.
-  if (countUnread && msg.from !== state.me && state.openChat !== key) {
+  // Count as unread if it's from someone else, that chat isn't open, and it's newer
+  // than the last message I read in that chat (remembered across logins).
+  if (countUnread && msg.from !== state.me && state.openChat !== key && (msg.timestamp ?? 0) > lastReadOf(key)) {
     state.unread.set(key, (state.unread.get(key) || 0) + 1);
   }
+  // A message arriving in the chat I'm looking at is read straight away.
+  if (msg.from !== state.me && state.openChat === key) markRead(key);
   emit("messages", key);
   return true;
 }
@@ -173,11 +177,35 @@ export function isUnknownSender(msg) {
   return !state.contacts.has(other);
 }
 
+/* ---------- remembering what I have read ---------- */
+
+// Per user, in this browser: chatKey -> timestamp of the newest message I have read.
+const readKey = () => `lastRead:${state.me}`;
+
+function lastReadOf(key) {
+  if (!state.me) return 0;
+  return loadJSON(localStorage, readKey(), {})[key] ?? 0;
+}
+
+/** Remember that I have read everything currently in this chat. */
+function markRead(key) {
+  const log = state.chats.get(key);
+  if (!state.me || !log || log.length === 0) return;
+  const newest = log[log.length - 1].timestamp ?? 0;
+  const all = loadJSON(localStorage, readKey(), {});
+  if ((all[key] ?? 0) >= newest) return;
+  all[key] = newest;
+  saveJSON(localStorage, readKey(), all);
+}
+
 /* ---------- screen state ---------- */
 
 export function setOpenChat(key) {
   state.openChat = key;
-  if (key) state.unread.set(key, 0);
+  if (key) {
+    state.unread.set(key, 0);
+    markRead(key);
+  }
   emit("open", key);
 }
 
