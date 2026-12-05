@@ -85,7 +85,7 @@ function insertIntoChat(msg) {
  * Handle a chat message from the server (live, sync, or history).
  * Returns true if it was new and added, false if it was a duplicate.
  */
-export function receiveMessage(msg, countUnread = true) { {
+export function receiveMessage(msg, countUnread = true) {
   if (state.seen.has(msg.msgId)) {
     // Duplicate. Special case: if it's my own message still waiting for an
     // ACK, this copy from the server proves it was stored, so mark it sent.
@@ -98,8 +98,8 @@ export function receiveMessage(msg, countUnread = true) { {
   const copy = { ...msg, status: msg.from === state.me ? "sent" : "received" };
   const key = insertIntoChat(copy);
 
-// Count as unread if it's from someone else, that chat isn't open, and it isn't the first full history load.
-  if (countUnread && msg.from !== state.me && state.openChat !== key) { {
+  // Count as unread if it's from someone else, that chat isn't open, and it isn't the first full history load.
+  if (countUnread && msg.from !== state.me && state.openChat !== key) {
     state.unread.set(key, (state.unread.get(key) || 0) + 1);
   }
   emit("messages", key);
