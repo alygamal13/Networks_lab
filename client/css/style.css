@@ -330,12 +330,13 @@ svg {
 .composer {
   display: flex;
   gap: 8px;
+  align-items: flex-end;
   padding: 8px;
   padding-bottom: max(8px, env(safe-area-inset-bottom));
   background: var(--bg);
   flex: none;
 }
-.composer input {
+.composer textarea {
   flex: 1;
   min-width: 0;
   padding: 11px 16px;
@@ -343,8 +344,13 @@ svg {
   border-radius: 22px;
   background: var(--surface);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  font: inherit;
+  line-height: 1.35;
+  resize: none;
+  max-height: 120px;
+  overflow-y: auto;
 }
-.composer input:focus { outline: 2px solid var(--accent); }
+.composer textarea:focus { outline: 2px solid var(--accent); }
 .send-btn {
   display: grid;
   place-items: center;
