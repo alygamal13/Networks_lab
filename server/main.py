@@ -20,6 +20,8 @@ import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
+import accounts  # register / login / history / groups endpoints (Habiba, H3)
+import db  # SQLite database: save messages, missed messages (Habiba, H1/H2)
 import http_protocol  # Protocol 2: HTTP POST + SSE (Fatema, F2)
 import protocol  # message format rules (Fatema, F1/F3)
 from connection_manager import ConnectionManager
@@ -29,6 +31,7 @@ CLIENT_DIR = Path(__file__).resolve().parent.parent / "client"
 
 app = FastAPI(title="CSEN503 Chat Server")
 manager = ConnectionManager()
+db.init_db()  # create chat.db + its 4 tables if missing (Habiba, H1)
 
 
 # ---------------------------------------------------------------------------
@@ -37,24 +40,32 @@ manager = ConnectionManager()
 # means both protocols save and route messages in exactly the same way.
 # ---------------------------------------------------------------------------
 async def route_message(msg: dict) -> None:
-    # Step 2 — SAVE.
-    # TODO (Habiba H1): `if not db.save_message(msg): return` -> a duplicate
-    # (resend) is not delivered again; the caller still acks it
+    # Step 2 — SAVE (Habiba, H1).
+    # save_message returns False when this msgId is already stored = a resend.
+    # Then we do NOT deliver again (no duplicates); the caller still acks it
     # (see docs/decisions.md section 4).
+    if not db.save_message(msg):
+        return
 
     # Step 3 — DELIVER.
     # TODO (Aly A5): if msg["groupId"] is set, send to every group member.
     delivered = await manager.send_to(msg["to"], msg)
     if not delivered:
-        # Receiver offline: once Habiba's DB saves it in step 2, they
-        # get it through offline sync when they reconnect.
+        # Receiver offline: it is already saved in step 2, so they get it
+        # through offline sync (db.get_missed) when they reconnect.
         print(f"    {msg['from']} -> {msg['to']}: receiver offline")
 
 
 # ---------------------------------------------------------------------------
 # Protocol 2 (Fatema, F2): HTTP POST /send + SSE /events + GET /missed
 # ---------------------------------------------------------------------------
-app.include_router(http_protocol.make_router(manager, route_message))
+# get_missed=db.get_missed turns on GET /missed/{username}?after=<msgId>
+# (offline sync, Habiba H2): it was answering 503 until the database existed.
+app.include_router(http_protocol.make_router(manager, route_message,
+                                             get_missed=db.get_missed))
+
+# Registration, login, full history and groups (Habiba, H3).
+app.include_router(accounts.make_router())
 
 
 # ---------------------------------------------------------------------------
