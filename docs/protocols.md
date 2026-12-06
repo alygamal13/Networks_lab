@@ -61,7 +61,7 @@ The `msgId` of the ack is **the msgId of the message being confirmed**.
 {"msgId":"3f2b...","type":"error","from":"server","to":"fatema","groupId":null,
  "timestamp":1764500000042,"body":"BAD_FIELD: exactly one of 'to' or 'groupId' must be set"}
 ```
-Error codes: `BAD_JSON`, `TOO_LARGE`, `MISSING_FIELD`, `BAD_TYPE`, `BAD_FIELD`.
+Error codes: `BAD_JSON`, `TOO_LARGE`, `MISSING_FIELD`, `BAD_TYPE`, `BAD_FIELD`, `NOT_MEMBER` (group message from someone who is not in the group, F4).
 
 ---
 
@@ -131,4 +131,6 @@ Phone A                 Server                  Phone B
 - P1: one TCP connection; each message has only a few bytes of WebSocket frame header.
 - P2: every send is a new HTTP request with full headers (hundreds of bytes)
   → expected: P2 has a bigger size per message and higher latency.
-- We will measure: average latency (send → ack, A → B) and bytes per message.
+- Measured with `perf/bench_protocols.py`: results and discussion in the README,
+  section 6 "Protocol comparison" (P1 about 2× faster; P2 about 1.7× more bytes for a
+  short message).
