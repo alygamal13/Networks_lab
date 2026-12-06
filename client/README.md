@@ -35,21 +35,27 @@ Mock mode fakes the network (WebSocket, SSE and HTTP), so the real `protocol.js`
 
 ## Run it with the real server
 
-The server serves this folder at `/`. Open `http://<laptop-IP>:8000` on each phone.
+1. Start the server from the repository root as described in the main `README.md` (it listens on `0.0.0.0:8000` and serves this folder at `/`).
+2. Open `http://<laptop-IP>:8000` on each phone (same Wi-Fi). Use letters, digits and `_` for usernames.
+3. Register once, then log in. The password is checked by the server; a wrong password is rejected. The client never stores the password, only the username and the server's reply.
 
-While the server has no login endpoint yet, the login screen lets you in with just a username.
+Protocol 1 or 2 is chosen with the dropdown on the chat list. Messages travel through `protocol.js`; everything else goes through the HTTP calls below.
 
 ## Server endpoints the screen uses (besides protocol.js)
 
-All paths are in `js/api.js` (`ENDPOINTS`), so they can be changed in one place.
+All paths are in `js/api.js` (`ENDPOINTS`), so they can be changed in one place. The real server and the mock server (only with `?mock`) have different paths; `api.js` converts both replies to the same shapes.
 
-| Request | Purpose |
+| Real server request | Purpose |
 |---|---|
-| `POST /api/register`, `POST /api/login` | `{username, password}` → `{username}` |
-| `GET /api/users` | `[{username, online}]` |
-| `GET /api/groups?user=<me>` | `[{groupId, name, members}]` |
-| `POST /api/groups` | `{name, members, creator}` → `{groupId, name, members}` |
+| `POST /register`, `POST /login` | `{username, password}` → `{ok, username}`; errors come back as `{detail}` and are shown on the login screen |
+| `GET /users` | `["alice", "bob"]` (names; an object with an `online` flag is also accepted) |
+| `GET /groups/<me>` | `[{groupId, name}]` |
+| `POST /groups` | `{groupId, name, members}`; the phone creates the `groupId` and includes itself in `members` |
 | `GET /missed/<me>?after=<msgId>` | Chat messages for me saved after that msgId (no `after` = full history) |
+
+Mock mode uses `/api/register`, `/api/login`, `/api/users`, `/api/groups` instead, with the same fields.
+
+If the server answers a login request with 404, 405 or 501 (no login route at all), the login screen falls back to username-only so the chat can still be tried.
 
 ## Automated test
 
