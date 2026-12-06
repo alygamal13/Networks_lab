@@ -95,9 +95,10 @@ server, each team member's phone is a client (a mobile web page).
 - **Why TCP alone is not enough:** TCP only guarantees delivery while the
   connection is alive. When a phone loses Wi-Fi mid-send, the application
   layer takes over (ACK + resend + unique `msgId` + database, sections 3–5).
-- **Known limit:** SQLite calls are blocking and run on the event loop. Under
-  heavy load this queues messages (see the 16-client result in section 6).
-  A larger system would move database work to a thread pool.
+- **Known limit:** SQLite calls are blocking and run on the event loop, so
+  while one message is being saved, the others wait. At our scale this costs
+  little (16 clients: 5.4 ms average, section 6). A larger system would move
+  database work to a thread pool.
 
 ## 3. Application layer protocols  *(Fatema)*
 - TODO: Protocol 1 — WebSocket + custom JSON
@@ -148,11 +149,22 @@ server, each team member's phone is a client (a mobile web page).
 | 1 | TODO | TODO | TODO |
 | 4 | TODO | TODO | TODO |
 
-- Server only, laptop loopback (`perf/bench_scalability.py`):
-  TODO: paste `perf/results_scalability.md` here.
-- TODO: one sentence on the result. In our trial run, latency stayed low up to
-  8 clients and rose sharply at 16 clients (800 messages/s), when the blocking
-  SQLite saves (section 2, known limit) became the bottleneck.
+- Server only, laptop loopback (`perf/bench_scalability.py`, MacBook Pro,
+  50 messages per client, one every 20 ms):
+
+| Clients | Messages | Avg (ms) | Median (ms) | p95 (ms) | Max (ms) |
+|---|---|---|---|---|---|
+| 1 | 50 | 2.68 | 3.02 | 4.19 | 4.67 |
+| 2 | 100 | 3.78 | 3.58 | 5.3 | 6.75 |
+| 4 | 200 | 4.16 | 4.2 | 6.4 | 7.28 |
+| 8 | 400 | 4.4 | 4.41 | 7.34 | 10.25 |
+| 16 | 800 | 5.41 | 5.38 | 9.33 | 12.56 |
+
+- From 1 to 16 clients (16× the load, 800 messages/s) the average latency
+  only doubled (2.7 → 5.4 ms) and no message was lost. The server is not the
+  bottleneck at our scale, so the Wi-Fi tests above show the real cost.
+  The small rise comes from messages waiting their turn on the single event
+  loop, mostly behind the blocking SQLite saves (section 2, known limit).
 
 ### Protocol comparison *(Fatema, F6)*
 - TODO
