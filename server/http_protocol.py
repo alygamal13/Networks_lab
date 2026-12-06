@@ -95,13 +95,14 @@ def make_router(
         raw = await request.body()
 
         # Step 1 — CHECK (same rules as Protocol 1). Bad message -> 400 + error.
+        # Steps 2 + 3 — SAVE and DELIVER (shared with Protocol 1) are inside
+        # the try too: route_message() raises NOT_MEMBER for a group the
+        # sender isn't in (F4) -> 400 + error, never an ack.
         try:
             msg = protocol.decode(raw, sender=username)
+            await route_message(msg)
         except protocol.ProtocolError as err:
             return JSONResponse(protocol.make_error(err, username), status_code=400)
-
-        # Steps 2 + 3 — SAVE and DELIVER (shared with Protocol 1).
-        await route_message(msg)
 
         # Step 4 — ACK, last: the HTTP response itself is the ack.
         return JSONResponse(protocol.make_ack(msg["msgId"], username))
