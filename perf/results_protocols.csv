@@ -1,0 +1,5 @@
+protocol,body_chars,messages,ack_avg_ms,ack_median_ms,ack_p95_ms,deliver_avg_ms,deliver_median_ms,deliver_p95_ms,json_bytes,send_bytes,ack_bytes,deliver_bytes,total_bytes,overhead_pct
+P1 WebSocket,20,100,0.963,0.77,1.896,0.908,0.725,1.824,171,179,152,175,506,32.4
+P2 HTTP+SSE,20,100,1.845,1.659,2.831,1.938,1.744,2.943,171,382,274,226,882,61.2
+P1 WebSocket,1000,100,0.858,0.771,1.387,0.813,0.73,1.22,1151,1159,152,1155,2466,6.7
+P2 HTTP+SSE,1000,100,1.554,1.501,1.797,1.636,1.583,1.883,1151,1363,274,1207,2844,19.1
