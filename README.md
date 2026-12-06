@@ -37,10 +37,67 @@ server, each team member's phone is a client (a mobile web page).
 ---
 
 ## 1. Network / Link layer  *(Aly)*
-- TODO
+- **Topology:** star network on one Wi-Fi access point (a router or a phone
+  hotspot). The laptop runs the server; the 4 phones are clients. All devices
+  get private IPv4 addresses from the access point's DHCP
+  (e.g. `172.20.10.x` on an iPhone hotspot, `192.168.x.x` on a home router).
+- **Link layer:** every frame goes over 802.11 Wi-Fi through the access point.
+  A phone-to-phone message crosses the air **twice**
+  (phone → AP → laptop, then laptop → AP → phone), so signal quality at both
+  ends affects latency (measured in section 6, near vs far).
+- **Discovery:** no DNS or mDNS. At start-up the server prints its own LAN
+  address (`get_lan_ip()` in `server/main.py`), and phones open
+  `http://<laptop-IP>:8000`.
+  - `get_lan_ip()` "connects" a UDP socket to 8.8.8.8: no packet is sent; the OS
+    only picks the outgoing interface, whose address we read.
+- **Binding:** the server listens on `0.0.0.0:8000` (all interfaces), not
+  `127.0.0.1`, which would only accept the laptop itself.
+- **Problems found and fixes:**
+  - Campus Wi-Fi uses *client isolation* (devices can't reach each other) →
+    we demo on a phone hotspot.
+  - The macOS firewall blocks incoming connections by default → allow Python
+    once (see *How to run*).
 
 ## 2. Transport layer  *(Aly)*
-- TODO
+- **TCP everywhere.** WebSocket, HTTP and SSE all run on TCP, which gives
+  ordered, error-checked delivery and retransmission on a live connection.
+  We did not use UDP: a chat must not lose or reorder messages, and TCP does
+  that for us.
+- **Connections per phone:**
+  - Protocol 1: one long-lived TCP connection (HTTP upgraded to WebSocket),
+    used in both directions.
+  - Protocol 2: one long-lived SSE stream (server → phone) plus a short HTTP
+    POST per message sent (phone → server).
+- **Many clients at once:** `uvicorn` + Python `asyncio`, one thread, one
+  event loop.
+  - Each connection is a coroutine; `await ws.receive_text()` pauses only that
+    phone's handler, so the loop keeps serving the others.
+  - No locks needed: only one coroutine runs at a time, so the shared
+    online-users dictionary is never edited by two at once.
+- **Online users (`server/connection_manager.py`):** a dictionary
+  `username → connection`. It is the only code that adds, removes or sends on
+  connections, and it holds both WebSocket and SSE users (same
+  `accept / send_json / close` methods), so P1 and P2 users can chat.
+  - A phone that reconnects **replaces** its old connection, and the old one is closed.
+  - `disconnect()` removes a user only if the connection is still the current
+    one, so a late close of an old socket can't log out the new one.
+- **Routing (`route_message()` in `server/main.py`):** check → save →
+  deliver → ACK, shared by both protocols.
+  - Private: send to `to`. Group: send to every member from
+    `db.get_group_members()` except the sender (fan-out).
+  - Offline receiver: nothing is lost, because the message is already saved;
+    it arrives through offline sync.
+- **Graceful disconnects:** a closed page or lost Wi-Fi ends that phone's
+  loop (`WebSocketDisconnect`), and a `finally` block removes only that user.
+  A failed send to a dead socket also removes only that user, and
+  `send_to()` never raises, so one broken phone never affects the others.
+  SSE streams send a heartbeat every 15 s to notice phones that vanished.
+- **Why TCP alone is not enough:** TCP only guarantees delivery while the
+  connection is alive. When a phone loses Wi-Fi mid-send, the application
+  layer takes over (ACK + resend + unique `msgId` + database, sections 3–5).
+- **Known limit:** SQLite calls are blocking and run on the event loop. Under
+  heavy load this queues messages (see the 16-client result in section 6).
+  A larger system would move database work to a thread pool.
 
 ## 3. Application layer protocols  *(Fatema)*
 - TODO: Protocol 1 — WebSocket + custom JSON
@@ -54,6 +111,51 @@ server, each team member's phone is a client (a mobile web page).
 - TODO: Group chat
 
 ## 6. Performance evaluation  *(Aly, Fatema, Habiba)*
-- TODO: Metric 1 —
-- TODO: Metric 2 —
-- TODO: Metric 3 —
+
+### Network metrics *(Aly, A6)*
+**Tools**
+- `client/perf.html` (phones): open `http://<laptop-IP>:8000/perf.html`. The
+  phone sends N messages **to itself**, one at a time, over Protocol 1. Each
+  message goes phone → Wi-Fi → server (check, save, route) → Wi-Fi → phone.
+  - Round-trip time is measured with the phone's own clock, so phone and laptop
+    clocks don't need to match. One-way ≈ round trip ÷ 2.
+- `perf/bench_scalability.py` (laptop): starts our real server with a
+  temporary database and runs 1, 2, 4, 8 and 16 WebSocket clients at once
+  (50 messages each, one every 20 ms). It runs on loopback, so it measures the
+  **server's** work without Wi-Fi. Results go to `perf/results_scalability.md`.
+
+**Metric 1: Latency** (1 phone, near the access point, 50 messages)
+
+| Avg (ms) | Median (ms) | p95 (ms) | Min / Max (ms) | Lost |
+|---|---|---|---|---|
+| TODO | TODO | TODO | TODO | TODO |
+
+**Metric 2: Near vs far from the access point** (same phone, 50 messages)
+
+| Position | Avg (ms) | Median (ms) | p95 (ms) | Lost |
+|---|---|---|---|---|
+| Near (≈1 m) | TODO | TODO | TODO | TODO |
+| Far (TODO m, walls) | TODO | TODO | TODO | TODO |
+
+- TODO: one sentence explaining the difference (weaker signal → lower Wi-Fi
+  rate and more link-layer retransmissions → higher and less stable latency).
+
+**Metric 3: Scalability**
+- 1 vs 4 phones (all running `perf.html` at the same time):
+
+| Phones | Avg (ms) | p95 (ms) | Lost |
+|---|---|---|---|
+| 1 | TODO | TODO | TODO |
+| 4 | TODO | TODO | TODO |
+
+- Server only, laptop loopback (`perf/bench_scalability.py`):
+  TODO: paste `perf/results_scalability.md` here.
+- TODO: one sentence on the result. In our trial run, latency stayed low up to
+  8 clients and rose sharply at 16 clients (800 messages/s), when the blocking
+  SQLite saves (section 2, known limit) became the bottleneck.
+
+### Protocol comparison *(Fatema, F6)*
+- TODO
+
+### Additional feature comparison *(Habiba, H5)*
+- TODO
