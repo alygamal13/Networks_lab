@@ -40,6 +40,18 @@ db.init_db()  # create chat.db + its 4 tables if missing (Habiba, H1)
 # means both protocols save and route messages in exactly the same way.
 # ---------------------------------------------------------------------------
 async def route_message(msg: dict) -> None:
+    # Step 1b — GROUP CHECK (Fatema, F4): the sender must be a member of the
+    # group. A group that doesn't exist has no members, so it fails too.
+    # Done BEFORE saving, so a rejected message is never stored and can't
+    # come back through /missed. Both protocols turn this error into an
+    # "error" reply instead of an ack.
+    members = None
+    if msg["groupId"] is not None:
+        members = db.get_group_members(msg["groupId"])
+        if msg["from"] not in members:
+            raise protocol.ProtocolError(
+                "NOT_MEMBER", f"you are not in group {msg['groupId']!r}", msg["msgId"])
+
     # Step 2 — SAVE (Habiba, H1).
     # save_message returns False when this msgId is already stored = a resend.
     # Then we do NOT deliver again (no duplicates); the caller still acks it
@@ -48,14 +60,10 @@ async def route_message(msg: dict) -> None:
         return
 
     # Step 3 — DELIVER.
-    # A message has EITHER "to" (private) OR "groupId" (group); protocol.py
-    # guarantees exactly one is set. So the receivers are either one user
-    # or every member of the group (Aly, A5 — group fan-out).
-    if msg["groupId"] is not None:
-        # Group: ask Habiba's DB who is in the group, and skip the sender
-        # (their own phone already shows the message they wrote).
-        receivers = [m for m in db.get_group_members(msg["groupId"])
-                     if m != msg["from"]]
+    # Group: every member except the sender (Aly, A5 — group fan-out), reusing
+    # the member list from the check above. Private: the one "to" user.
+    if members is not None:
+        receivers = [m for m in members if m != msg["from"]]
     else:
         receivers = [msg["to"]]
 
@@ -100,14 +108,15 @@ async def chat_socket(ws: WebSocket, username: str):
             # (docs/protocols.md). decode() also sets "from" to the owner of
             # this connection, so a client can never pretend to be someone else.
             # A bad message gets an "error" reply instead of crashing this connection.
+            # Steps 2 + 3 — SAVE and DELIVER (shared with Protocol 2) are inside
+            # the try too: route_message() raises NOT_MEMBER for a group the
+            # sender isn't in (F4), which gets the same "error" reply.
             try:
                 msg = protocol.decode(raw, sender=username)
+                await route_message(msg)
             except protocol.ProtocolError as err:
                 await ws.send_text(protocol.encode(protocol.make_error(err, username)))
                 continue
-
-            # Steps 2 + 3 — SAVE and DELIVER (shared with Protocol 2).
-            await route_message(msg)
 
             # Step 4 — ACK (Fatema, F3), always LAST: tells the sender's phone
             # to stop resending this msgId. Acking before delivering can lose
