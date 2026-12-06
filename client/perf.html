@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<!--
+  perf.html — Wi-Fi latency test for phones (Aly, A6).
+  Open on a phone:  http://<laptop-IP>:8000/perf.html
+
+  What it measures:
+    The phone sends N chat messages TO ITSELF, one at a time, over Protocol 1
+    (WebSocket). Each message travels phone -> Wi-Fi -> server (check, save in
+    SQLite, route) -> Wi-Fi -> same phone. The time from send until the message
+    comes back is the ROUND-TRIP latency. One-way latency is about half of it.
+    The phone's own clock measures both ends, so phone/laptop clocks don't matter.
+
+  Used for three report metrics:
+    1. Latency       -> run once, near the router.
+    2. Near vs far   -> run near the router, then far away (change the label).
+    3. 1 vs 4 phones -> run on one phone, then on 4 phones at the same time.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Latency test</title>
+  <style>
+    body   { font-family: -apple-system, sans-serif; margin: 16px; max-width: 480px; }
+    label  { display: block; margin-top: 10px; font-size: 14px; color: #555; }
+    input  { width: 100%; padding: 10px; font-size: 16px; box-sizing: border-box; }
+    button { width: 100%; padding: 14px; margin-top: 14px; font-size: 17px;
+             background: #0f5e54; color: #fff; border: 0; border-radius: 10px; }
+    button:disabled { background: #999; }
+    #status { margin-top: 12px; font-weight: bold; }
+    table  { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    td     { padding: 6px; border-bottom: 1px solid #ddd; }
+    td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+    #history { margin-top: 18px; font-family: monospace; font-size: 12px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h2>Wi-Fi latency test</h2>
+
+  <label>Label (where / how is this test?)
+    <input id="label" value="near router, 1 phone"></label>
+  <label>Number of messages
+    <input id="count" type="number" value="50" min="5" max="500"></label>
+
+  <button id="run">Start test</button>
+  <div id="status">Ready</div>
+
+  <table id="results" hidden>
+    <tr><td>Messages received</td><td id="r-n"></td></tr>
+    <tr><td>Average round trip</td><td id="r-avg"></td></tr>
+    <tr><td>Median</td><td id="r-med"></td></tr>
+    <tr><td>95th percentile</td><td id="r-p95"></td></tr>
+    <tr><td>Min / Max</td><td id="r-minmax"></td></tr>
+    <tr><td>≈ One-way (avg ÷ 2)</td><td id="r-oneway"></td></tr>
+  </table>
+
+  <div id="history"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const GAP_MS = 50;          // pause between messages, so we measure latency, not overload
+const TIMEOUT_MS = 5000;    // a message that takes longer than this counts as lost
+
+// crypto.randomUUID() only works on https/localhost, and phones open http://<IP>,
+// so we build a random id ourselves.
+function newId() {
+  return "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+
+// Each phone uses its own test username, so tests never mix with real chats.
+const testUser = "perf_" + Math.random().toString(36).slice(2, 7);
+
+function stats(values) {
+  const s = [...values].sort((a, b) => a - b);
+  const pick = (p) => s[Math.min(s.length - 1, Math.round((p / 100) * (s.length - 1)))];
+  const avg = s.reduce((a, b) => a + b, 0) / s.length;
+  return { n: s.length, avg, med: pick(50), p95: pick(95), min: s[0], max: s[s.length - 1] };
+}
+
+function runTest() {
+  const label = $("label").value.trim() || "test";
+  const count = Math.max(5, Math.min(500, parseInt($("count").value, 10) || 50));
+  const ws = new WebSocket(`ws://${location.host}/ws/${testUser}`);
+  const rtts = [];
+  let lost = 0;
+  let k = 0;
+  let waiting = null;   // { msgId, start, timer } for the message in flight
+
+  $("run").disabled = true;
+  $("results").hidden = true;
+  $("status").textContent = "Connecting…";
+
+  function sendNext() {
+    if (k >= count) return finish();
+    const msg = {
+      msgId: newId(), type: "chat", from: testUser, to: testUser,  // to MYSELF
+      groupId: null, timestamp: Date.now(), body: `latency test #${k}`,
+    };
+    // performance.now() is a precise clock (fractions of a ms), better than Date.now().
+    waiting = { msgId: msg.msgId, start: performance.now(),
+                timer: setTimeout(() => { lost++; waiting = null; k++; sendNext(); }, TIMEOUT_MS) };
+    ws.send(JSON.stringify(msg));
+    $("status").textContent = `Sending ${k + 1} / ${count}…`;
+  }
+
+  ws.onopen = () => sendNext();
+
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
+    // The server sends back our own chat message (we are the receiver), then an "ack".
+    if (msg.type === "chat" && waiting && msg.msgId === waiting.msgId) {
+      rtts.push(performance.now() - waiting.start);
+      clearTimeout(waiting.timer);
+      waiting = null;
+      k++;
+      setTimeout(sendNext, GAP_MS);
+    }
+  };
+
+  ws.onerror = () => { $("status").textContent = "Connection error — is the server running?"; };
+
+  function finish() {
+    ws.close();
+    $("run").disabled = false;
+    if (rtts.length === 0) { $("status").textContent = "No messages came back."; return; }
+    const r = stats(rtts);
+    const f = (x) => x.toFixed(1) + " ms";
+    $("r-n").textContent = `${r.n} / ${count}` + (lost ? ` (${lost} lost)` : "");
+    $("r-avg").textContent = f(r.avg);
+    $("r-med").textContent = f(r.med);
+    $("r-p95").textContent = f(r.p95);
+    $("r-minmax").textContent = `${f(r.min)} / ${f(r.max)}`;
+    $("r-oneway").textContent = f(r.avg / 2);
+    $("results").hidden = false;
+    $("status").textContent = "Done ✔";
+    // One line per test, easy to copy into the report.
+    $("history").textContent +=
+      `${label}: n=${r.n}/${count}, avg=${r.avg.toFixed(1)}, median=${r.med.toFixed(1)}, ` +
+      `p95=${r.p95.toFixed(1)}, min=${r.min.toFixed(1)}, max=${r.max.toFixed(1)} ms\n`;
+  }
+}
+
+$("run").onclick = runTest;
+</script>
+</body>
+</html>
