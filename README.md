@@ -149,7 +149,18 @@ travels. Full specification: `docs/protocols.md`.
   same way, so a P1 user and a P2 user can chat with each other.
 
 ## 4. Client design and offline sync  *(Zeina)*
-- TODO
+   - **Client:** a mobile-first web page (HTML, CSS, JavaScript) served by the server; phones open `http://<laptop-IP>:8000`, nothing to install. One chat log per user and per group. Text is shown with `textContent`, so typed HTML stays plain text.
+   - **Layering:** the screen never touches a socket. Chat goes only through `protocol.js` (`connect`, `send`, events `message`, `ack`, `status`, `error`), so both protocols look the same to the UI and the protocol switch is one `connect()` call.
+   - **Delivered tick:** a sent message shows a clock; the server's ACK turns it into a tick (stored, not read).
+   - **Auto-reconnect:** on `"closed"` the client retries after 0.5, 1, 2, then every 4 s, and at once when Wi-Fi returns or the screen turns on.
+   - **Offline sync:** after every reconnect it calls `GET /missed/<user>?after=<newest msgId received>`; with no `after` (at login) it loads the full history. If the call fails, the marker stays where it was, so no gap is skipped.
+   - **No loss:** unsent messages stay pending, and `protocol.js` resends them with the same `msgId` until the ACK arrives.
+   - **No duplicates:** the client remembers every `msgId` it has shown and drops any second copy (live and missed, resends, protocol switch).
+   - **Order:** by the sender's timestamp (ties: `msgId`), so every phone and every reload shows the same order.
+   - **Extra features, UI side:** register/login screen; group dialog (the phone creates the group id, and the creator is always a member).
+   - **Testing:** headless-Chrome tests with two users on both protocols (46 checks, mock server), and with three users on the real server, including a server restart.
+   - **Limits:** online dots refresh every 5 s; ordering assumes the phones' clocks are roughly right.
+
 
 ## 5. Additional features  *(Habiba)*
 - TODO: User registration + persistent history
