@@ -161,10 +161,28 @@ travels. Full specification: `docs/protocols.md`.
    - **Testing:** headless-Chrome tests with two users on both protocols (46 checks, mock server), and with three users on the real server, including a server restart.
    - **Limits:** online dots refresh every 5 s; ordering assumes the phones' clocks are roughly right.
 
-
 ## 5. Additional features  *(Habiba)*
-- TODO: User registration + persistent history
-- TODO: Group chat
+**Feature 1: User registration + persistent message history**
+- SQLite, one file `chat.db` (works offline on the local Wi-Fi). Tables: `users`,
+  `messages`, `groups`, `group_members` (`server/create_tables.py`).
+- `POST /register`, `POST /login`. Passwords are never stored: salted PBKDF2-SHA256
+  (100,000 rounds), compared with `hmac.compare_digest`.
+- Every message is saved **before** delivery. `GET /history/{user}?with=<other>` or
+  `?group=<id>` returns a whole chat, so a new phone sees the full history.
+- Offline sync: `GET /missed/{user}?after=<msgId>` returns everything after that message
+  (to and from the user, and their groups' messages).
+- No duplicates: `msg_id` is the PRIMARY KEY; a resend is ignored but still acked.
+  All queries use `?` placeholders (no SQL injection).
+
+**Feature 2: Group chat**
+- Format: `groupId` set and `to` = `null`. Tables `groups` + `group_members`;
+  `POST /groups`, `GET /groups/{user}`.
+- The server checks the sender is a member, saves the message **once**, then sends one
+  copy to every other member (fan-out in `main.py`). Offline members get it via `/missed`.
+
+**Server metrics (H4):** `http://<laptop-IP>:8000/dashboard`, refreshed every second:
+active connections (WebSocket + SSE), messages/s and bytes/s in and out (last 10 s), and
+totals (received, delivered, duplicates blocked). JSON at `/metrics`.
 
 ## 6. Performance evaluation  *(Aly, Fatema, Habiba)*
 
@@ -262,6 +280,17 @@ Graphs: `perf/protocols_latency.png` and `perf/protocols_bytes.png`.
 - **Conclusion:** P1 fits a chat app better (many small messages in both
   directions). P2 is simpler and uses only plain HTTP, at the cost of more
   bytes and higher latency.
+ ### Additional feature comparison *(Habiba, H5)*
+**Group chat with 2 vs 4 members** (`perf/bench_groups.py`: real server, temporary
+database, Protocol 1, loopback, 50 group messages sent one at a time).
 
-### Additional feature comparison *(Habiba, H5)*
-- TODO
+| Members | Copies / msg | To one member (ms) | To all (ms) | Ack (ms) | Bytes out / msg |
+|---|---|---|---|---|---|
+| 2 | 1 | 1.87 | 1.87 | 1.92 | 167 |
+| 4 | 3 | 2.13 | 2.21 | 2.24 | 500 |
+
+- The message is checked and saved **once**, then one copy is sent per other member:
+  bytes out grow 3×, but latency only about 18%.
+- The ack comes after the last delivery, so the sender's tick appears slightly later
+  in a bigger group.
+
