@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 
 import accounts  # register / login / history / groups endpoints (Habiba, H3)
 import db  # SQLite database: save messages, missed messages (Habiba, H1/H2)
+import metrics  # live counters + /dashboard page (Habiba, H4)
 import http_protocol  # Protocol 2: HTTP POST + SSE (Fatema, F2)
 import protocol  # message format rules (Fatema, F1/F3)
 from connection_manager import ConnectionManager
@@ -31,6 +32,7 @@ CLIENT_DIR = Path(__file__).resolve().parent.parent / "client"
 
 app = FastAPI(title="CSEN503 Chat Server")
 manager = ConnectionManager()
+stats = metrics.Metrics()  # message/byte counters for the dashboard (Habiba, H4)
 db.init_db()  # create chat.db + its 4 tables if missing (Habiba, H1)
 
 
@@ -40,6 +42,8 @@ db.init_db()  # create chat.db + its 4 tables if missing (Habiba, H1)
 # means both protocols save and route messages in exactly the same way.
 # ---------------------------------------------------------------------------
 async def route_message(msg: dict) -> None:
+    stats.record_received(msg)  # H4: count it, whatever happens next
+
     # Step 1b — GROUP CHECK (Fatema, F4): the sender must be a member of the
     # group. A group that doesn't exist has no members, so it fails too.
     # Done BEFORE saving, so a rejected message is never stored and can't
@@ -57,6 +61,7 @@ async def route_message(msg: dict) -> None:
     # Then we do NOT deliver again (no duplicates); the caller still acks it
     # (see docs/decisions.md section 4).
     if not db.save_message(msg):
+        stats.record_duplicate()  # H4
         return
 
     # Step 3 — DELIVER.
@@ -72,7 +77,9 @@ async def route_message(msg: dict) -> None:
     # can't stop the message from reaching the other members.
     for receiver in receivers:
         delivered = await manager.send_to(receiver, msg)
-        if not delivered:
+        if delivered:
+            stats.record_delivered(msg)  # H4
+        else:
             # Receiver offline: it is already saved in step 2, so they get it
             # through offline sync (db.get_missed) when they reconnect.
             print(f"    {msg['from']} -> {receiver}: receiver offline")
@@ -89,6 +96,9 @@ app.include_router(http_protocol.make_router(manager, route_message,
 # Registration, login, full history and groups (Habiba, H3).
 # manager is passed in so GET /users can say who is online right now (Aly).
 app.include_router(accounts.make_router(manager))
+
+# Live metrics: GET /metrics (JSON) + GET /dashboard (page) (Habiba, H4).
+app.include_router(metrics.make_router(manager, stats))
 
 
 # ---------------------------------------------------------------------------
