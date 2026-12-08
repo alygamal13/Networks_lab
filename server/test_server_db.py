@@ -76,7 +76,7 @@ class ServerDbTests(unittest.TestCase):
         self.assertEqual(c.post("/register", json={"username": "habiba", "password": "pw12"}).status_code, 409)
         self.assertEqual(c.post("/login", json={"username": "habiba", "password": "pw12"}).status_code, 200)
         self.assertEqual(c.post("/login", json={"username": "habiba", "password": "bad!"}).status_code, 401)
-        self.assertIn("habiba", c.get("/users").json())
+        self.assertIn("habiba", [u["username"] for u in c.get("/users").json()])
         self.assertEqual(c.get("/history/habiba").status_code, 400)  # needs ?with= or ?group=
         c.post("/groups", json={"groupId": "team", "name": "Team", "members": ["habiba", "aly"]})
         self.assertEqual(c.get("/groups/habiba").json(), [{"groupId": "team", "name": "Team"}])

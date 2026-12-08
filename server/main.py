@@ -87,7 +87,8 @@ app.include_router(http_protocol.make_router(manager, route_message,
                                              get_missed=db.get_missed))
 
 # Registration, login, full history and groups (Habiba, H3).
-app.include_router(accounts.make_router())
+# manager is passed in so GET /users can say who is online right now (Aly).
+app.include_router(accounts.make_router(manager))
 
 
 # ---------------------------------------------------------------------------

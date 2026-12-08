@@ -8,7 +8,7 @@ with full history across devices, and group chat.
 Endpoints (all JSON):
     POST /register          {username, password}          -> 200 / 409 name taken
     POST /login             {username, password}          -> 200 / 401 wrong
-    GET  /users                                           -> ["aly", "zeina", ...]
+    GET  /users                         -> [{"username": "aly", "online": true}, ...]
     GET  /history/{username}?with=<other>   or   ?group=<groupId>
     POST /groups            {groupId, name, members:[..]} -> 200
     GET  /groups/{username}                               -> [{groupId, name}, ...]
@@ -42,7 +42,10 @@ class NewGroup(BaseModel):
     members: List[str]
 
 
-def make_router() -> APIRouter:
+def make_router(manager) -> APIRouter:
+    """manager = the server's ConnectionManager (Aly, A3): the live list of
+    who is connected right now, over either protocol. /users uses it to say
+    who is online."""
     router = APIRouter()
 
     @router.post("/register")
@@ -63,7 +66,11 @@ def make_router() -> APIRouter:
 
     @router.get("/users")
     async def users():
-        return db.list_users()
+        # Registered users come from the database (Habiba); "online" comes
+        # from the connection manager (Aly), so the chat header and the
+        # contact list show who is connected right now.
+        return [{"username": u, "online": manager.is_online(u)}
+                for u in db.list_users()]
 
     @router.get("/history/{username}")
     async def history(username: str, with_: str = Query(None, alias="with"),
