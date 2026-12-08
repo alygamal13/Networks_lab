@@ -101,52 +101,26 @@ server, each team member's phone is a client (a mobile web page).
   database work to a thread pool.
 
 ## 3. Application layer protocols  *(Fatema)*
-Both protocols carry **the same JSON message**; they only differ in how it
-travels. Full specification: `docs/protocols.md`.
-
-- **Message format (encapsulation):** one JSON object, always all 7 fields
-  (unused ones are `null`): `msgId` (UUID made by the sender's phone),
-  `type` (`chat` / `ack` / `error`), `from`, `to` (private) **or** `groupId`
-  (group), `timestamp` (ms) and `body` (≤ 2000 characters, whole message ≤ 8 KB).
-  - `server/protocol.py` checks every incoming message, whichever protocol
-    carried it. A bad message (not JSON, missing or unknown field, both or
-    neither of `to` / `groupId`) gets an `error` reply with a code, never a crash.
-  - The server overwrites `from` with the connection's username, so a client
-    can't pretend to be someone else.
-- **Protocol 1: WebSocket** (`/ws/{username}`): one HTTP request is upgraded
-  (`101 Switching Protocols`), then the same TCP connection stays open in both
-  directions. One WebSocket text frame = one JSON message, so no extra framing
-  is needed. Phone → server: `chat`. Server → phone: incoming `chat`, `ack`, `error`.
-- **Protocol 2: HTTP POST + SSE (Server-Sent Events):**
-  - Send: `POST /send/{username}` with the JSON as the body. **The HTTP
-    response is the ack** (`200` + ack, or `400` + error).
-  - Receive: `GET /events/{username}` keeps one response open
-    (`text/event-stream`); each message is an event `id: <msgId>` +
-    `data: <JSON>`. A `: ping` every 15 s detects phones that vanished.
-  - SSE rather than long-polling: built into the browser (`EventSource`),
-    reconnects by itself, and the server pushes each message at once over one
-    open connection instead of the phone asking again after every message.
-- **ACK design, no loss and no duplicates (F3):**
-  1. The phone keeps every message in a *pending* list until its ack arrives.
-  2. Server: check → **save** (SQLite) → deliver → **ack last**. The ack means
-     "saved", so an offline receiver or a dropped connection can't lose it.
-     (Acking before delivering was tried and could lose a message.)
-  3. No ack within 3 s, or the connection dropped → the phone **resends with
-     the same `msgId`**.
-  4. `msgId` is the database's primary key: a resent copy is rejected, still
-     acked, and never delivered twice.
-- **Group messages on both protocols (F4):** `to: null` + `groupId`. Both
-  protocols call the same `route_message()`, which first checks that the
-  sender is a **member** of the group (otherwise a `NOT_MEMBER` error and
-  nothing is saved), then saves the message once and sends a copy to every
-  other member, each over their own protocol. Offline members get it through
-  `/missed`.
-- **Protocol switch (F5):** `client/protocol.js` hides both protocols behind
-  the same functions (`connect`, `send`, `on("message")`, …), so the UI never
-  knows which one is used. Switching closes one connection and opens the
-  other; un-acked messages are resent on the new one. The choice is
-  remembered in the browser. The server stores WebSocket and SSE users the
-  same way, so a P1 user and a P2 user can chat with each other.
+Both protocols carry **the same JSON message**; only the transport differs
+(full spec: `docs/protocols.md`).
+- **Message format:** always 7 fields: `msgId` (UUID from the sender),
+  `type` (`chat`/`ack`/`error`), `from`, `to` **or** `groupId`, `timestamp`,
+  `body`. `server/protocol.py` checks every message; a bad one gets an `error`
+  reply, and the server sets `from` itself so no one can fake a sender.
+- **Protocol 1: WebSocket** (`/ws/{user}`): one TCP connection, upgraded from
+  HTTP once, stays open both ways; one frame = one JSON message.
+- **Protocol 2: HTTP POST + SSE:** send with `POST /send/{user}` (the HTTP
+  response is the ack); receive on one open `GET /events/{user}` stream.
+  SSE over long-polling: built into the browser, auto-reconnects, server pushes at once.
+- **ACK, no loss and no duplicates:** server saves → delivers → acks. The
+  phone resends with the same `msgId` if no ack comes in 3 s; `msgId` is the
+  DB primary key, so a resend is acked but never delivered twice.
+- **Groups (F4):** both protocols share `route_message()`: it checks the
+  sender is a member (else `NOT_MEMBER`), saves once, and sends a copy to each
+  other member over their own protocol; offline members get it via `/missed`.
+- **Protocol switch (F5):** `protocol.js` gives the UI the same functions for
+  both protocols; switching reconnects and resends un-acked messages. P1 and
+  P2 users can chat with each other.
 
 ## 4. Client design and offline sync  *(Zeina)*
    - **Client:** a mobile-first web page (HTML, CSS, JavaScript) served by the server; phones open `http://<laptop-IP>:8000`, nothing to install. One chat log per user and per group. Text is shown with `textContent`, so typed HTML stays plain text.
@@ -222,46 +196,24 @@ travels. Full specification: `docs/protocols.md`.
   loop, mostly behind the blocking SQLite saves (section 2, known limit).
 
 ### Protocol comparison *(Fatema, F6)*
-**Tool:** `perf/bench_protocols.py` starts our real server with a temporary
-database. User A sends 100 messages to user B, one at a time, over each
-protocol, with a short (20 characters) and a long (1000 characters) body. It
-runs on loopback (no Wi-Fi), so the differences come from the protocols
-themselves. Bytes are application-layer bytes (TCP/IP headers not counted).
-Graphs: `perf/protocols_latency.png` and `perf/protocols_bytes.png`.
+`perf/bench_protocols.py`: our real server on loopback (no Wi-Fi), 100 messages
+A → B per protocol, short (20 chars) and long (1000 chars). Bytes = send + ack
++ delivery at the application layer. Graphs: `perf/protocols_*.png`.
 
-**Latency** (ms, average of 100 messages)
+| Protocol | Body | Delivery A → B (ms) | Ack (ms) | Bytes / message | Not message data |
+|---|---|---|---|---|---|
+| P1 WebSocket | 20 chars | 0.91 | 0.96 | 506 | 32% |
+| P2 HTTP + SSE | 20 chars | 1.94 | 1.85 | 882 | 61% |
+| P1 WebSocket | 1000 chars | 0.81 | 0.86 | 2466 | 7% |
+| P2 HTTP + SSE | 1000 chars | 1.64 | 1.55 | 2844 | 19% |
 
-| Protocol | Body | Send → ack | A → B delivery | Delivery p95 |
-|---|---|---|---|---|
-| P1 WebSocket | 20 chars | 0.96 | 0.91 | 1.82 |
-| P2 HTTP + SSE | 20 chars | 1.85 | 1.94 | 2.94 |
-| P1 WebSocket | 1000 chars | 0.86 | 0.81 | 1.22 |
-| P2 HTTP + SSE | 1000 chars | 1.55 | 1.64 | 1.88 |
-
-**Bytes per message** (send + ack + delivery)
-
-| Protocol | Body | Send | Ack | Delivery | Total | Not message data |
-|---|---|---|---|---|---|---|
-| P1 WebSocket | 20 chars | 179 | 152 | 175 | 506 | 32% |
-| P2 HTTP + SSE | 20 chars | 382 | 274 | 226 | 882 | 61% |
-| P1 WebSocket | 1000 chars | 1159 | 152 | 1155 | 2466 | 7% |
-| P2 HTTP + SSE | 1000 chars | 1363 | 274 | 1207 | 2844 | 19% |
-
-- **P1 is about 2× faster.** A WebSocket send is a small frame on a connection
-  that is already open; a P2 send is a full HTTP request that the server must
-  parse and answer with a full HTTP response.
-- **P2 sends about 1.7× more bytes for a short message** (882 vs 506 B). The
-  JSON is identical (171 B); the difference is headers: about 200 B on every
-  POST and 120 B on its response, against 2 to 8 B per WebSocket frame.
-- **The overhead matters most for short messages** (61% vs 19% of P2's bytes),
-  because headers cost the same for every message, and most chat messages
-  are short.
-- These are **best-case numbers for P2**: the test client sends few headers,
-  while a phone's browser also sends `User-Agent`, `Origin`,
-  `Accept-Language`…, so on real phones P2 is heavier still.
-- **Conclusion:** P1 fits a chat app better (many small messages in both
-  directions). P2 is simpler and uses only plain HTTP, at the cost of more
-  bytes and higher latency.
+- **P1 is about 2× faster:** a small frame on an open connection, while every
+  P2 send is a full HTTP request and response.
+- **P2 sends about 1.7× more bytes for a short message:** the JSON is the same,
+  but each POST and its response add about 330 B of headers (WebSocket: 2 to 8 B).
+  The cost is fixed per message, so it hurts short messages most, and a phone's
+  browser sends even more headers.
+- **Conclusion:** P1 suits chat better; P2 is simpler plain HTTP but heavier and slower.
 
 ### Additional feature comparison *(Habiba, H5)*
 - TODO
