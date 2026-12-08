@@ -6,74 +6,44 @@ CSEN 503 — Winter 2026
 A WhatsApp-style chat app on a local Wi-Fi network: one laptop runs the
 server, each team member's phone is a client (a mobile web page).
 
----
-
 ## How to run
-1. Install Python 3.10+.
-2. From the repo root, create a virtual environment and install the libraries:
-   ```
-   python3 -m venv .venv
-   source .venv/bin/activate          # Windows: .venv\Scripts\activate
-   pip install -r requirements.txt
-   ```
-3. `cd server` then `python main.py` (or open `server/main.py` in VS Code and press ▶).
-4. The server prints its address, e.g. `http://192.168.1.5:8000`.
-   Open it on a phone connected to the **same Wi-Fi**.
-5. Live server metrics: `http://<laptop-IP>:8000/dashboard`.
-   Phone latency test: `http://<laptop-IP>:8000/perf.html`.
+1. Python 3.10+: `python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt`
+2. `cd server && python main.py` (or ▶ on `server/main.py` in VS Code). It prints the
+   address to open on phones on the **same Wi-Fi**, e.g. `http://172.20.10.2:8000`.
+3. Live metrics: `/dashboard`. Phone latency test: `/perf.html`.
+4. Phone can't connect? Allow Python in the macOS firewall, and use a phone hotspot
+   (campus Wi-Fi blocks device-to-device traffic).
 
-**If the phone can't connect:**
-- macOS: click **Allow** when asked "accept incoming network connections",
-  or check System Settings → Network → Firewall → Options.
-  Windows: allow Python on *Private* networks.
-- Campus Wi-Fi may block device-to-device traffic → use a phone hotspot.
-
-## Repository structure
-```
-/server   Python server (FastAPI + SQLite)
-/client   HTML/CSS/JS web client opened on the phones
-/docs     Design document (PDF)
-/perf     Performance test scripts and results
-```
-
----
+**Repository:** `server/` Python server (FastAPI + SQLite) · `client/` phone web app ·
+`perf/` benchmarks + results · `docs/` design notes and this PDF.
 
 ## 1. Network / Link layer  *(Aly)*
-- **Topology:** star network on one Wi-Fi access point (a phone hotspot). The
-  laptop is the server, the 4 phones are clients; all get private IPv4
-  addresses from the hotspot's DHCP (e.g. `172.20.10.x`).
-- **Link layer:** 802.11 Wi-Fi. A phone-to-phone message crosses the air
-  twice (phone → AP → laptop → AP → phone).
-- **Discovery:** no DNS. At start-up the server prints its LAN address
-  (`get_lan_ip()`: a UDP socket "connected" to 8.8.8.8 sends nothing, the OS
-  just picks the outgoing interface) and phones open `http://<laptop-IP>:8000`.
-- **Binding:** the server listens on `0.0.0.0:8000` (all interfaces);
-  `127.0.0.1` would only accept the laptop itself.
-- **Fixes:** campus Wi-Fi isolates clients from each other → we use a phone
-  hotspot; the macOS firewall blocks incoming connections → allow Python once.
+- **Topology:** star network on one Wi-Fi access point (a phone hotspot): laptop =
+  server, 4 phones = clients, private IPv4 addresses from the hotspot's DHCP (`172.20.10.x`).
+- **Link layer:** 802.11 Wi-Fi; a phone-to-phone message crosses the air twice
+  (phone → AP → laptop → AP → phone).
+- **Discovery:** no DNS; the server prints its LAN address at start-up (`get_lan_ip()`:
+  a UDP socket "connected" to 8.8.8.8 sends nothing, the OS just picks the interface).
+- **Binding:** `0.0.0.0:8000` = all interfaces; `127.0.0.1` would accept only the laptop.
+- **Fixes:** campus Wi-Fi isolates clients → phone hotspot; macOS firewall → allow Python once.
 
 ## 2. Transport layer  *(Aly)*
-- **TCP everywhere** (WebSocket, HTTP, SSE): ordered, reliable delivery on a
-  live connection. UDP could lose or reorder chat messages.
-- **Per phone:** Protocol 1 = one long-lived WebSocket (HTTP upgraded) used in
-  both directions; Protocol 2 = one SSE stream down + one HTTP POST per message up.
-- **Many clients at once:** `uvicorn` + `asyncio`, one thread. Each connection
-  is a coroutine; `await ws.receive_text()` pauses only that phone, so the event
-  loop keeps serving the others. One thread → no locks needed.
-- **Online users** (`server/connection_manager.py`): a dictionary
-  `username → connection` holding WebSocket and SSE users alike, so P1 and P2
-  users can chat. A reconnect replaces the old connection; `disconnect()`
-  removes a user only if that connection is still their current one.
-- **Routing** (`route_message()` in `server/main.py`, shared by both
-  protocols): check → save → deliver → ack. Private: to `to`. Group: to every
-  member except the sender. Offline receivers get it later via `/missed`.
-- **Graceful disconnects:** a closed page or lost Wi-Fi ends only that phone's
-  loop and `finally` removes it; a failed send removes only that user
-  (`send_to()` never raises), so the others are never affected.
-- **TCP alone is not enough:** it only guarantees delivery while the connection
-  lives; lost Wi-Fi is covered by ACK + resend + unique `msgId` + database
-  (sections 3–5).
-- **Limit:** SQLite calls briefly block the event loop (cost measured in section 6).
+- **TCP everywhere** (WebSocket, HTTP, SSE): ordered, reliable delivery; UDP could lose or
+  reorder messages. P1 = one long-lived WebSocket per phone; P2 = one SSE stream down +
+  one HTTP POST per message up.
+- **Many clients at once:** `uvicorn` + `asyncio`, one thread. Each connection is a
+  coroutine; `await ws.receive_text()` pauses only that phone while the event loop serves
+  the others. One thread → no locks needed.
+- **Online users** (`server/connection_manager.py`): a dictionary `username → connection`
+  for WebSocket and SSE users alike (so P1 and P2 users can chat). A reconnect replaces
+  the old connection; `disconnect()` only removes the user's *current* connection.
+- **Routing** (`route_message()` in `server/main.py`, both protocols): check → save →
+  deliver → ack. Private → `to`; group → every member except the sender; offline → later
+  via `/missed`.
+- **Graceful disconnects:** a closed page or lost Wi-Fi ends only that phone's loop
+  (`finally` removes it); a failed send removes only that user (`send_to()` never raises).
+- **Beyond TCP:** TCP only helps while connected; lost Wi-Fi is covered by ACK + resend +
+  unique `msgId` + database (sections 3–5). Limit: SQLite calls briefly block the loop.
 
 ## 3. Application layer protocols  *(Fatema)*
 Both protocols carry **the same JSON message**; they only differ in how it
@@ -158,24 +128,18 @@ totals (received, delivered, duplicates blocked). JSON at `/metrics`.
 ## 6. Performance evaluation  *(Aly, Fatema, Habiba)*
 
 ### Scalability *(Aly, A6)*
-**Tool:** `perf/bench_scalability.py` starts our real server with a temporary
-database and runs N WebSocket clients at once (50 messages each, one every
-20 ms) on loopback, so it measures the **server's** cost without Wi-Fi.
-MacBook Pro; full table in `perf/results_scalability.md`.
+`perf/bench_scalability.py`: real server, temporary database, loopback (server cost only,
+no Wi-Fi); N WebSocket clients at once, 50 messages each, one every 20 ms (MacBook Pro).
 
-| Clients | Messages | Avg (ms) | p95 (ms) | Max (ms) | Lost |
-|---|---|---|---|---|---|
-| 1 | 50 | 2.68 | 4.19 | 4.67 | 0 |
-| 4 | 200 | 4.16 | 6.40 | 7.28 | 0 |
-| 16 | 800 | 5.41 | 9.33 | 12.56 | 0 |
+| Clients | Avg (ms) | p95 (ms) | Max (ms) | Lost |
+|---|---|---|---|---|
+| 1 | 2.68 | 4.19 | 4.67 | 0 |
+| 4 | 4.16 | 6.40 | 7.28 | 0 |
+| 16 | 5.41 | 9.33 | 12.56 | 0 |
 
-- 16× the load (800 messages/s) only doubled the average latency
-  (2.7 → 5.4 ms), with no message lost: the server is not the bottleneck at
-  our scale.
-- The small rise is messages waiting their turn on the single event loop,
-  mostly behind the blocking SQLite saves (section 2, limit).
-- Wi-Fi latency on real phones (e.g. near vs far from the hotspot) can be
-  measured with `client/perf.html`.
+- 16× the load (800 messages/s) only doubled the latency, with nothing lost: the server
+  is not the bottleneck. The rise is messages queuing on the single event loop, mostly
+  behind the SQLite saves.
 
 ### Protocol comparison *(Fatema, F6)*
 **Tool:** `perf/bench_protocols.py` starts our real server with a temporary
