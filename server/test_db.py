@@ -65,10 +65,15 @@ class DbTests(unittest.TestCase):
         self.assertEqual([m["msgId"] for m in db.get_missed("zeina", None)], ["1", "2", "3"])
         self.assertEqual(db.get_missed("zeina", "3"), [])         # nothing new
 
-    def test_missed_ignores_other_users_and_own_messages(self):
+    def test_missed_includes_own_messages_but_not_other_peoples_chats(self):
         db.save_message(chat("1", frm="aly", to="zeina"))
-        db.save_message(chat("2", frm="aly", to="habiba"))        # not for zeina
-        db.save_message(chat("3", frm="zeina", to="aly"))         # zeina's own
+        db.save_message(chat("2", frm="aly", to="habiba"))        # not zeina's chat
+        db.save_message(chat("3", frm="zeina", to="aly"))         # zeina's own: a 2nd device needs it
+        self.assertEqual([m["msgId"] for m in db.get_missed("zeina")], ["1", "3"])
+
+    def test_missed_includes_own_group_messages(self):
+        db.create_group("g1", "team", ["aly", "zeina"])
+        db.save_message(chat("1", frm="zeina", to=None, group="g1"))
         self.assertEqual([m["msgId"] for m in db.get_missed("zeina")], ["1"])
 
     def test_missed_includes_group_messages(self):

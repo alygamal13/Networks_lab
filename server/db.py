@@ -177,7 +177,9 @@ def _row_to_msg(row: sqlite3.Row) -> Dict:
 def get_missed(username: str, after_msg_id: Optional[str] = None) -> List[Dict]:
     """Messages for `username` saved AFTER message `after_msg_id`, oldest first.
 
-    Includes private messages sent to them and messages of groups they are in.
+    Includes private messages sent TO them, private messages sent BY them
+    (so a second device sees its own side of every chat too) and messages of
+    groups they are in (their own group messages included).
     after_msg_id=None (or an id we don't know) -> everything.
 
     "After" means the ORDER THEY WERE SAVED (SQLite's hidden rowid counter),
@@ -193,8 +195,8 @@ def get_missed(username: str, after_msg_id: Optional[str] = None) -> List[Dict]:
                 last_rowid = row["rowid"]
         rows = conn.execute(
             "SELECT * FROM messages "
-            "WHERE rowid > ? AND sender != ? "
-            "  AND (recipient = ? OR group_id IN "
+            "WHERE rowid > ? "
+            "  AND (recipient = ? OR sender = ? OR group_id IN "
             "       (SELECT group_id FROM group_members WHERE username = ?)) "
             "ORDER BY rowid",
             (last_rowid, username, username, username)).fetchall()
