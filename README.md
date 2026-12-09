@@ -95,12 +95,9 @@ travels. Full specification: `docs/protocols.md`.
 
 ## 4. Client design and offline sync  *(Zeina)*
 - **Client:** a mobile web page (HTML, CSS, JavaScript) served by the server, with one chat log per user and per group. Text is shown with `textContent`, so typed HTML stays plain text.
-- **Layering:** the UI never touches a socket; it only uses `protocol.js` (`connect`, `send`, events `message`, `ack`, `status`), so both protocols look the same and switching is one `connect()` call.
-- **Tick:** a sent message shows a clock until the server's ACK arrives (stored, not read).
-- **Reconnect:** on `"closed"`, retry after 0.5, 1, 2, then every 4 s, and at once when Wi-Fi returns.
-- **Offline sync:** after each reconnect, `GET /missed/<user>?after=<newest msgId>`; at login (no `after`) it loads the full history.
-- **No loss, no duplicates:** pending messages are resent with the same `msgId` until acked, and the client drops any `msgId` it already shows.
-- **Order:** by the sender's timestamp (ties: `msgId`), so every phone shows the same order.
+- **Layering:** the UI never touches a socket; it only uses `protocol.js` (`connect`, `send`, events `message`, `ack`, `status`), so both protocols look the same. A sent message shows a clock until the ACK (stored, not read).
+- **Reconnect and offline sync:** on `"closed"`, retry after 0.5, 1, 2, then every 4 s (at once when Wi-Fi returns), then `GET /missed/<user>?after=<newest msgId>`; at login (no `after`) the full history.
+- **No loss, no duplicates, same order:** pending messages are resent with the same `msgId` until acked; the client drops any `msgId` it already shows and sorts by the sender's timestamp (ties: `msgId`).
 
 ## 5. Additional features  *(Habiba)*
 **Feature 1: User registration + persistent message history**
