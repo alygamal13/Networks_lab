@@ -4,6 +4,8 @@ Mobile-friendly chat page served by the FastAPI server. Phones open `http://<lap
 
 The screen never talks to the server directly for chat messages: it uses `protocol.js` (Fatema), which handles both protocols, message format, ACKs and resending.
 
+File paths in the table below are inside the `client/` folder.
+
 ## Files
 
 | File | Owner | Job |
@@ -22,6 +24,8 @@ The screen never talks to the server directly for chat messages: it uses `protoc
 
 ## Run it without the server (mock mode)
 
+From the repository root:
+
 ```bash
 cd client
 python -m http.server 8000
@@ -35,7 +39,7 @@ Mock mode fakes the network (WebSocket, SSE and HTTP), so the real `protocol.js`
 
 ## Run it with the real server
 
-1. Start the server from the repository root as described in the main `README.md` (it listens on `0.0.0.0:8000` and serves this folder at `/`).
+1. Start the server from the repository root as described in the main `README.md` (it listens on `0.0.0.0:8000` and serves the `client/` folder at `/`).
 2. Open `http://<laptop-IP>:8000` on each phone (same Wi-Fi). Use letters, digits and `_` for usernames.
 3. Register once, then log in. The password is checked by the server; a wrong password is rejected. The client never stores the password, only the username and the server's reply.
 
@@ -48,7 +52,7 @@ All paths are in `js/api.js` (`ENDPOINTS`), so they can be changed in one place.
 | Real server request | Purpose |
 |---|---|
 | `POST /register`, `POST /login` | `{username, password}` → `{ok, username}`; errors come back as `{detail}` and are shown on the login screen |
-| `GET /users` | `["alice", "bob"]` (names; an object with an `online` flag is also accepted) |
+| `GET /users` | `[{"username": "alice", "online": true}]` (the server sends an online flag; plain names are also accepted) |
 | `GET /groups/<me>` | `[{groupId, name}]` |
 | `POST /groups` | `{groupId, name, members}`; the phone creates the `groupId` and includes itself in `members` |
 | `GET /missed/<me>?after=<msgId>` | Chat messages for me saved after that msgId (no `after` = full history) |
@@ -59,7 +63,7 @@ If the server answers a login request with 404, 405 or 501 (no login route at al
 
 ## Automated test
 
-`tests/test_client_mock.py` runs two users in headless Chrome on both protocols: send/receive, offline sync, sending while offline, flaky network (loss, lost ACKs, duplicates), reload, HTML injection, groups, protocol switch, start-chat box, logout/login (46 checks).
+`client/tests/test_client_mock.py` runs two users in headless Chrome on both protocols: send/receive, offline sync, sending while offline, flaky network (loss, lost ACKs, duplicates), reload, HTML injection, groups, protocol switch, start-chat box, logout/login (46 checks).
 
 ```bash
 pip install playwright
