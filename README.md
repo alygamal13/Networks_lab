@@ -1,196 +1,128 @@
-# Real-Time Client-Server Messaging System
-CSEN 503 — Winter 2026
+[README_Habiba_reviewed.md](https://github.com/user-attachments/files/36285654/README_Habiba_reviewed.md)
+# Real-Time Client–Server Messaging System
+**CSEN 503 · Winter 2026**  
+**Team:** Aly · Fatema · Zeina · Habiba
 
-**Team:** Fatema · Aly · Zeina · Habiba
+## 1. System architecture — Network, link and transport layers
+- **Topology:** one laptop runs the server; team members' phones are clients using a mobile-friendly web page. Devices connect through the same local Wi-Fi/hotspot in a star topology.
+- **Addressing and discovery:** the server listens on `0.0.0.0:8000` so it can accept connections on the laptop's network interfaces. At startup, it reports the laptop's LAN IPv4 address; clients open that address in their browsers. No DNS service is required.
+- **Link layer:** IEEE 802.11 Wi-Fi carries traffic between each phone and the access point. A message travels phone → access point → laptop/server → access point → recipient phone.
+- **Network layer:** the hotspot assigns private IPv4 addresses through DHCP. All devices must be on a network that permits device-to-device traffic; some campus Wi-Fi networks use client isolation.
+- **Transport layer:** both application protocols use TCP. TCP provides an ordered, reliable byte stream while a connection is active. WebSocket keeps one bidirectional TCP connection open; HTTP POST uses a request/response connection and SSE keeps a server-to-client stream open.
+- **Concurrent clients:** FastAPI/Uvicorn with Python `asyncio` handles multiple connections. Each connection waits asynchronously for its own events, allowing the event loop to serve other clients.
+- **Connection management and routing:** `server/connection_manager.py` tracks active WebSocket and SSE connections. `server/main.py` validates, stores, routes and acknowledges messages. A disconnected client is removed without intentionally stopping other clients.
+- **Reliability across disconnections:** TCP alone cannot deliver while a phone is offline. The application therefore stores messages, uses acknowledgements and stable message IDs, and retrieves missed messages after reconnection (Sections 2–3).
 
-A WhatsApp-style chat app on a local Wi-Fi network: one laptop runs the
-server, each team member's phone is a client (a mobile web page).
+## 2. Implementation — Application-layer protocols and message format
+Both protocols carry the **same JSON message schema**. They differ in the transport/application mechanism used to send and receive it. Full details and examples are in `docs/protocols.md`.
 
-## How to run
-1. Python 3.10+: `python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt`
-2. `cd server && python main.py` (or ▶ on `server/main.py` in VS Code). It prints the
-   address to open on phones on the **same Wi-Fi**, e.g. `http://172.20.10.2:8000`.
-3. Live metrics: `/dashboard`. Phone latency test: `/perf.html`.
-4. Phone can't connect? Allow Python in the macOS firewall, and use a phone hotspot
-   (campus Wi-Fi blocks device-to-device traffic).
+### Shared message encapsulation
+Every message contains these seven fields; unused destination fields are `null`:
+- `msgId`: client-generated UUID identifying one message. A retry reuses the same ID.
+- `type`: `chat`, `ack`, or `error`.
+- `from`: sender username; the server replaces it with the username associated with the connection.
+- `to`: recipient username for a private message; `null` for a group message.
+- `groupId`: group identifier for a group message; `null` for a private message.
+- `timestamp`: message creation time in milliseconds since the Unix epoch.
+- `body`: message text for `chat`, `null` for `ack`, or an error description for `error`.
 
-**Repository:** `server/` Python server (FastAPI + SQLite) · `client/` phone web app ·
-`perf/` benchmarks + results · `docs/` design notes and this PDF.
+**Validation rules:** a chat message must have non-empty `msgId`, `from` and `body`; exactly one of `to` and `groupId` must be set; the body is limited to 2,000 characters and the encoded message to 8 KB. Invalid input is rejected with an error response.
 
-## 1. Network / Link layer  *(Aly)*
-- **Topology:** star network on one Wi-Fi access point (a phone hotspot): laptop =
-  server, 4 phones = clients, private IPv4 addresses from the hotspot's DHCP (`172.20.10.x`).
-- **Link layer:** 802.11 Wi-Fi; a phone-to-phone message crosses the air twice
-  (phone → AP → laptop → AP → phone).
-- **Discovery:** no DNS; the server prints its LAN address at start-up (`get_lan_ip()`:
-  a UDP socket "connected" to 8.8.8.8 sends nothing, the OS just picks the interface).
-- **Binding:** `0.0.0.0:8000` = all interfaces; `127.0.0.1` would accept only the laptop.
-- **Fixes:** campus Wi-Fi isolates clients → phone hotspot; macOS firewall → allow Python once.
+### Protocol 1 — WebSocket (P1)
+- Endpoint: `ws://<laptop-IP>:8000/ws/{username}`.
+- The browser establishes one WebSocket connection and keeps it open in both directions.
+- Each WebSocket text frame carries one complete JSON message.
+- Client → server: `chat`. Server → client: incoming `chat`, `ack`, or `error`.
+- The persistent bidirectional connection suits frequent two-way chat messages.
 
-## 2. Transport layer  *(Aly)*
-- **TCP everywhere** (WebSocket, HTTP, SSE): ordered, reliable delivery; UDP could lose or
-  reorder messages. P1 = one long-lived WebSocket per phone; P2 = one SSE stream down +
-  one HTTP POST per message up.
-- **Many clients at once:** `uvicorn` + `asyncio`, one thread. Each connection is a
-  coroutine; `await ws.receive_text()` pauses only that phone while the event loop serves
-  the others. One thread → no locks needed.
-- **Online users** (`server/connection_manager.py`): a dictionary `username → connection`
-  for WebSocket and SSE users alike (so P1 and P2 users can chat). A reconnect replaces
-  the old connection; `disconnect()` only removes the user's *current* connection.
-- **Routing** (`route_message()` in `server/main.py`, both protocols): check → save →
-  deliver → ack. Private → `to`; group → every member except the sender; offline → later
-  via `/missed`.
-- **Graceful disconnects:** a closed page or lost Wi-Fi ends only that phone's loop
-  (`finally` removes it); a failed send removes only that user (`send_to()` never raises).
-- **Beyond TCP:** TCP only helps while connected; lost Wi-Fi is covered by ACK + resend +
-  unique `msgId` + database (sections 3–5). Limit: SQLite calls briefly block the loop.
+### Protocol 2 — HTTP POST + Server-Sent Events (P2)
+- **Send:** `POST /send/{username}` with the shared JSON message in the request body. The HTTP response contains the acknowledgement (`200`) or an error (`400`).
+- **Receive:** `GET /events/{username}` opens an SSE stream (`text/event-stream`). Each event contains the message ID as its event ID and the JSON message as its data.
+- SSE is used instead of repeated polling because the browser's `EventSource` API maintains a stream and the server can push events as they arrive.
+- P2 allows sending with ordinary HTTP requests while receiving through a server-push stream.
 
-## 3. Application layer protocols  *(Fatema)*
-Both protocols carry **the same JSON message**; they only differ in how it
-travels. Full specification: `docs/protocols.md`.
+### Acknowledgements, retries and duplicate prevention
+1. The client creates a UUID `msgId`, sends the message and keeps it pending until acknowledged.
+2. The server validates and saves the message before delivery, then acknowledges it.
+3. If no acknowledgement arrives within the retry interval (3 seconds) or the connection drops, the client resends the same message with the same `msgId`.
+4. SQLite defines `msg_id` as the messages table's primary key. A repeated ID is ignored by storage, is not delivered again, but is acknowledged again.
+5. Offline recipients receive stored messages through the missed-message endpoint after reconnecting.
 
-- **Message format (encapsulation):** one JSON object, always all 7 fields
-  (unused ones are `null`): `msgId` (UUID made by the sender's phone),
-  `type` (`chat` / `ack` / `error`), `from`, `to` (private) **or** `groupId`
-  (group), `timestamp` (ms) and `body` (≤ 2000 characters, whole message ≤ 8 KB).
-  - `server/protocol.py` checks every incoming message, whichever protocol
-    carried it. A bad message (not JSON, missing or unknown field, both or
-    neither of `to` / `groupId`) gets an `error` reply with a code, never a crash.
-  - The server overwrites `from` with the connection's username, so a client
-    can't pretend to be someone else.
-- **Protocol 1: WebSocket** (`/ws/{username}`): one HTTP request is upgraded
-  (`101 Switching Protocols`), then the same TCP connection stays open in both
-  directions. One WebSocket text frame = one JSON message, so no extra framing
-  is needed. Phone → server: `chat`. Server → phone: incoming `chat`, `ack`, `error`.
-- **Protocol 2: HTTP POST + SSE (Server-Sent Events):**
-  - Send: `POST /send/{username}` with the JSON as the body. **The HTTP
-    response is the ack** (`200` + ack, or `400` + error).
-  - Receive: `GET /events/{username}` keeps one response open
-    (`text/event-stream`); each message is an event `id: <msgId>` +
-    `data: <JSON>`. A `: ping` every 15 s detects phones that vanished.
-  - SSE rather than long-polling: built into the browser (`EventSource`),
-    reconnects by itself, and the server pushes each message at once over one
-    open connection instead of the phone asking again after every message.
-- **ACK design, no loss and no duplicates (F3):**
-  1. The phone keeps every message in a *pending* list until its ack arrives.
-  2. Server: check → **save** (SQLite) → deliver → **ack last**. The ack means
-     "saved", so an offline receiver or a dropped connection can't lose it.
-     (Acking before delivering was tried and could lose a message.)
-  3. No ack within 3 s, or the connection dropped → the phone **resends with
-     the same `msgId`**.
-  4. `msgId` is the database's primary key: a resent copy is rejected, still
-     acked, and never delivered twice.
-- **Group messages on both protocols (F4):** `to: null` + `groupId`. Both
-  protocols call the same `route_message()`, which first checks that the
-  sender is a **member** of the group (otherwise a `NOT_MEMBER` error and
-  nothing is saved), then saves the message once and sends a copy to every
-  other member, each over their own protocol. Offline members get it through
-  `/missed`.
-- **Protocol switch (F5):** `client/protocol.js` hides both protocols behind
-  the same functions (`connect`, `send`, `on("message")`, …), so the UI never
-  knows which one is used. Switching closes one connection and opens the
-  other; un-acked messages are resent on the new one. The choice is
-  remembered in the browser. The server stores WebSocket and SSE users the
-  same way, so a P1 user and a P2 user can chat with each other.
+**Protocol comparison:** the same payload is used for both protocols. WebSocket sends a small frame over an already-open bidirectional connection. P2 sends each message as a full HTTP request and returns an HTTP response, so it has additional header and request/response overhead. Measured results are in Section 4.
 
-## 4. Client design and offline sync  *(Zeina)*
-- **Client:** a mobile web page (HTML, CSS, JavaScript) served by the server, with one chat log per user and per group. Text is shown with `textContent`, so typed HTML stays plain text.
-- **Layering:** the UI never touches a socket; it only uses `protocol.js` (`connect`, `send`, events `message`, `ack`, `status`), so both protocols look the same. A sent message shows a clock until the ACK (stored, not read).
-- **Reconnect and offline sync:** on `"closed"`, retry after 0.5, 1, 2, then every 4 s (at once when Wi-Fi returns), then `GET /missed/<user>?after=<newest msgId>`; at login (no `after`) the full history.
-- **No loss, no duplicates, same order:** pending messages are resent with the same `msgId` until acked; the client drops any `msgId` it already shows and sorts by the sender's timestamp (ties: `msgId`).
+## 3. Additional functionality
+### Feature 1 — User registration and persistent message history
+- **What it provides:** users can register and log in; messages are stored in SQLite so a user can retrieve private or group conversation history on another device or after restarting the server.
+- **Storage design:** `server/db.py` creates/uses `chat.db` with four tables: `users`, `messages`, `groups`, and `group_members`. `server/create_tables.py` can initialize the schema; the server also initializes it at startup. The database file is local and excluded from Git.
+- **Password handling:** passwords are not stored as plaintext. The backend generates a random salt and stores a PBKDF2-HMAC-SHA256 hash (100,000 iterations). Login recomputes the hash and compares it using `hmac.compare_digest`.
+- **Persistence and history:** each accepted chat message is saved before delivery. `GET /history/{username}?with=<other>` retrieves a private conversation; `?group=<groupId>` retrieves a group conversation. Both directions are returned in database save order.
+- **Offline synchronization:** `GET /missed/{username}?after=<msgId>` returns relevant private messages (sent to or by the user) and group messages saved after the supplied message ID, oldest first. Omitting `after` retrieves all relevant messages.
+- **Duplicate protection:** `msg_id` is the primary key. `INSERT OR IGNORE` makes a repeated message ID a no-op; the caller can acknowledge the retry without delivering a second copy.
+- **Main design decision:** use a single local SQLite database and a stable client-generated message ID. This keeps setup simple for a local-network project while supporting persistence and idempotent retries.
+- **Known limitations:** usernames in request URLs are not authenticated with session tokens, so this is a LAN demonstration rather than production-grade account security. SQLite operations are synchronous and may block the event loop briefly under heavier load.
 
-## 5. Additional features  *(Habiba)*
-**Feature 1: User registration + persistent message history**
-- SQLite, one file `chat.db` (works offline on the local Wi-Fi). Tables: `users`,
-  `messages`, `groups`, `group_members` (`server/create_tables.py`).
-- `POST /register`, `POST /login`. Passwords are never stored: salted PBKDF2-SHA256
-  (100,000 rounds), compared with `hmac.compare_digest`.
-- Every message is saved **before** delivery. `GET /history/{user}?with=<other>` or
-  `?group=<id>` returns a whole chat, so a new phone sees the full history.
-- Offline sync: `GET /missed/{user}?after=<msgId>` returns everything after that message
-  (to and from the user, and their groups' messages).
-- No duplicates: `msg_id` is the PRIMARY KEY; a resend is ignored but still acked.
-  All queries use `?` placeholders (no SQL injection).
+### Feature 2 — Group chat
+- **What it provides:** a user can create a group and send one message to all other members.
+- **Data design:** `groups` stores group IDs and names; `group_members` stores membership. A group message sets `groupId` and sets `to` to `null`.
+- **Message flow:** the server checks that the sender belongs to the group, saves the message once, and sends one copy to each other member. A member who is offline can retrieve the message later through the missed-message endpoint.
+- **Main design decision:** store one logical message, then fan it out to recipients. This avoids storing separate independent copies of the original message while still delivering to each online member.
+- **Known limitations:** group membership and group creation are handled by the project backend without a full invitation/administration workflow. The measured group comparison is a loopback server-side test, not a Wi-Fi or large-scale network test.
 
-**Feature 2: Group chat**
-- Format: `groupId` set and `to` = `null`. Tables `groups` + `group_members`;
-  `POST /groups`, `GET /groups/{user}`.
-- The server checks the sender is a member, saves the message **once**, then sends one
-  copy to every other member (fan-out in `main.py`). Offline members get it via `/missed`.
+### Server monitoring dashboard
+- `GET /dashboard` displays live server metrics; `GET /metrics` returns the same data as JSON.
+- The dashboard refreshes once per second and displays active connections, inbound/outbound message and byte rates, totals, duplicate count and uptime.
+- Rates use a rolling 10-second window. Byte counts measure encoded JSON chat messages; they exclude acknowledgements and HTTP/TCP/IP headers.
+- Active connections include WebSocket and SSE clients.
 
-**Server metrics (H4):** `http://<laptop-IP>:8000/dashboard`, refreshed every second:
-active connections (WebSocket + SSE), messages/s and bytes/s in and out (last 10 s), and
-totals (received, delivered, duplicates blocked). JSON at `/metrics`.
+## 4. Performance evaluation
+All measurements below are from the included benchmark scripts and recorded result files. They were run against the real application server using loopback on the test machine, so they characterize server/protocol behavior and **do not measure Wi-Fi distance or real phone-network performance**.
 
-## 6. Performance evaluation  *(Aly, Fatema, Habiba)*
+### Experiment A — Scalability
+- **Method:** `perf/bench_scalability.py`; 1, 4 and 16 simultaneous WebSocket clients; 50 messages per client, paced at one message every 20 ms; temporary database; loopback.
+- **Metric:** average, 95th-percentile and maximum message latency, plus lost-message count.
 
-### Scalability *(Aly, A6)*
-`perf/bench_scalability.py`: real server, temporary database, loopback (server cost only,
-no Wi-Fi); N WebSocket clients at once, 50 messages each, one every 20 ms (MacBook Pro).
-
-| Clients | Avg (ms) | p95 (ms) | Max (ms) | Lost |
-|---|---|---|---|---|
+| Clients | Average (ms) | p95 (ms) | Maximum (ms) | Lost |
+|---:|---:|---:|---:|---:|
 | 1 | 2.68 | 4.19 | 4.67 | 0 |
 | 4 | 4.16 | 6.40 | 7.28 | 0 |
 | 16 | 5.41 | 9.33 | 12.56 | 0 |
 
-- 16× the load (800 messages/s) only doubled the latency, with nothing lost: the server
-  is not the bottleneck. The rise is messages queuing on the single event loop, mostly
-  behind the SQLite saves.
+- **Interpretation:** increasing clients from 1 to 16 increased average latency from 2.68 ms to 5.41 ms, while the recorded test had no message loss. The result suggests the tested server handled this workload with a moderate latency increase. It does not establish performance beyond the tested setup.
 
-### Protocol comparison *(Fatema, F6)*
-**Tool:** `perf/bench_protocols.py` starts our real server with a temporary
-database. User A sends 100 messages to user B, one at a time, over each
-protocol, with a short (20 characters) and a long (1000 characters) body. It
-runs on loopback (no Wi-Fi), so the differences come from the protocols
-themselves. Bytes are application-layer bytes (TCP/IP headers not counted).
-Graphs: `perf/protocols_latency.png` and `perf/protocols_bytes.png`.
+### Experiment B — Application protocol comparison
+- **Method:** `perf/bench_protocols.py`; 100 sequential messages from user A to user B per protocol, with 20-character and 1,000-character bodies; real server, temporary database and loopback.
+- **Metrics:** send-to-ack latency, sender-to-recipient delivery latency, delivery p95, and application-layer bytes per message. Network headers are excluded.
 
-**Latency** (ms, average of 100 messages)
+| Protocol | Body | Send → ACK (ms) | A → B (ms) | Delivery p95 (ms) | Total bytes |
+|---|---:|---:|---:|---:|---:|
+| WebSocket | 20 chars | 0.96 | 0.91 | 1.82 | 506 |
+| HTTP + SSE | 20 chars | 1.85 | 1.94 | 2.94 | 882 |
+| WebSocket | 1,000 chars | 0.86 | 0.81 | 1.22 | 2,466 |
+| HTTP + SSE | 1,000 chars | 1.55 | 1.64 | 1.88 | 2,844 |
 
-| Protocol | Body | Send → ack | A → B delivery | Delivery p95 |
-|---|---|---|---|---|
-| P1 WebSocket | 20 chars | 0.96 | 0.91 | 1.82 |
-| P2 HTTP + SSE | 20 chars | 1.85 | 1.94 | 2.94 |
-| P1 WebSocket | 1000 chars | 0.86 | 0.81 | 1.22 |
-| P2 HTTP + SSE | 1000 chars | 1.55 | 1.64 | 1.88 |
+- **Interpretation:** in this test, WebSocket had lower latency and fewer application-layer bytes. For a short message, HTTP + SSE used 882 bytes versus 506 for WebSocket, mainly because each POST and response adds HTTP overhead. These loopback results are not a guarantee of the same ratios on phones or Wi-Fi.
 
-**Bytes per message** (send + ack + delivery)
+### Experiment C — Group-chat functionality comparison
+- **Method:** `perf/bench_groups.py`; 50 sequential group messages for each group size, using Protocol 1, the real server, a temporary database and loopback.
+- **Metrics:** number of recipient copies, average delivery latency to one member, time until all members receive the message, ACK latency, and server bytes out per message.
 
-| Protocol | Body | Send | Ack | Delivery | Total | Not message data |
-|---|---|---|---|---|---|---|
-| P1 WebSocket | 20 chars | 179 | 152 | 175 | 506 | 32% |
-| P2 HTTP + SSE | 20 chars | 382 | 274 | 226 | 882 | 61% |
-| P1 WebSocket | 1000 chars | 1159 | 152 | 1155 | 2466 | 7% |
-| P2 HTTP + SSE | 1000 chars | 1363 | 274 | 1207 | 2844 | 19% |
-
-- **P1 is about 2× faster.** A WebSocket send is a small frame on a connection
-  that is already open; a P2 send is a full HTTP request that the server must
-  parse and answer with a full HTTP response.
-- **P2 sends about 1.7× more bytes for a short message** (882 vs 506 B). The
-  JSON is identical (171 B); the difference is headers: about 200 B on every
-  POST and 120 B on its response, against 2 to 8 B per WebSocket frame.
-- **The overhead matters most for short messages** (61% vs 19% of P2's bytes),
-  because headers cost the same for every message, and most chat messages
-  are short.
-- These are **best-case numbers for P2**: the test client sends few headers,
-  while a phone's browser also sends `User-Agent`, `Origin`,
-  `Accept-Language`…, so on real phones P2 is heavier still.
-- **Conclusion:** P1 fits a chat app better (many small messages in both
-  directions). P2 is simpler and uses only plain HTTP, at the cost of more
-  bytes and higher latency.
-
-### Additional feature comparison *(Habiba, H5)*
-**Group chat with 2 vs 4 members** (`perf/bench_groups.py`: real server, temporary
-database, Protocol 1, loopback, 50 group messages sent one at a time).
-
-| Members | Copies / msg | To one member (ms) | To all (ms) | Ack (ms) | Bytes out / msg |
-|---|---|---|---|---|---|
+| Members | Copies/message | To one member (ms) | To all (ms) | ACK (ms) | Bytes out/message |
+|---:|---:|---:|---:|---:|---:|
 | 2 | 1 | 1.87 | 1.87 | 1.92 | 167 |
 | 4 | 3 | 2.13 | 2.21 | 2.24 | 500 |
 
-- The message is checked and saved **once**, then one copy is sent per other member:
-  bytes out grow 3×, but latency only about 18%.
-- The ack comes after the last delivery, so the sender's tick appears slightly later
-  in a bigger group.
+- **Interpretation:** increasing the group from 2 to 4 members increased outbound copies from 1 to 3 and bytes out from 167 to 500 per message. Time to reach all members increased from 1.87 ms to 2.21 ms (about 18%). The server saves the logical message once and sends one copy to each other member. This is a small loopback experiment, not a large-group or Wi-Fi benchmark.
 
+## 5. Repository structure and running the project
+- `server/` — FastAPI server, connection manager, protocol handlers, database, accounts and metrics.
+- `client/` — mobile-friendly HTML/CSS/JavaScript client and protocol/synchronization code.
+- `docs/` — protocol specification, design decisions, additional-feature notes and client notes.
+- `perf/` — benchmark scripts, recorded CSV/Markdown results and generated graphs.
+
+**Run locally**
+1. Use Python 3.10 or newer and install dependencies: `python -m pip install -r requirements.txt`.
+2. From the repository root, start the server with `python server/main.py` (or use the documented launch configuration for your environment).
+3. Connect the laptop and phones to the same Wi-Fi/hotspot, ensuring client isolation is disabled. Open `http://<laptop-LAN-IP>:8000` on each phone.
+4. Open `http://<laptop-LAN-IP>:8000/dashboard` to view server metrics.
+
+**Important:** the exact environment, network and dependencies should be tested on the evaluation laptop and phones before the TA session. The project specification requires a live demo within five minutes and an oral defense; each member should be able to locate and explain their contribution.
