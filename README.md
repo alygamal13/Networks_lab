@@ -1,4 +1,4 @@
-[README_Habiba_reviewed.md](https://github.com/user-attachments/files/36285654/README_Habiba_reviewed.md)
+[README.md](https://github.com/user-attachments/files/36285723/README.md)
 # Real-Time Client–Server Messaging System
 **CSEN 503 · Winter 2026**  
 **Team:** Aly · Fatema · Zeina · Habiba
@@ -7,10 +7,10 @@
 - **Topology:** one laptop runs the server; team members' phones are clients using a mobile-friendly web page. Devices connect through the same local Wi-Fi/hotspot in a star topology.
 - **Addressing and discovery:** the server listens on `0.0.0.0:8000` so it can accept connections on the laptop's network interfaces. At startup, it reports the laptop's LAN IPv4 address; clients open that address in their browsers. No DNS service is required.
 - **Link layer:** IEEE 802.11 Wi-Fi carries traffic between each phone and the access point. A message travels phone → access point → laptop/server → access point → recipient phone.
-- **Network layer:** the hotspot assigns private IPv4 addresses through DHCP. All devices must be on a network that permits device-to-device traffic; some campus Wi-Fi networks use client isolation.
+- **Network layer:** the hotspot assigns private IPv4 addresses through DHCP. The network must let devices reach each other (some campus Wi-Fi isolates clients).
 - **Transport layer:** both application protocols use TCP. TCP provides an ordered, reliable byte stream while a connection is active. WebSocket keeps one bidirectional TCP connection open; HTTP POST uses a request/response connection and SSE keeps a server-to-client stream open.
 - **Concurrent clients:** FastAPI/Uvicorn with Python `asyncio` handles multiple connections. Each connection waits asynchronously for its own events, allowing the event loop to serve other clients.
-- **Connection management and routing:** `server/connection_manager.py` tracks active WebSocket and SSE connections. `server/main.py` validates, stores, routes and acknowledges messages. A disconnected client is removed without intentionally stopping other clients.
+- **Connection management and routing:** `server/connection_manager.py` tracks active WebSocket and SSE connections. `server/main.py` validates, stores, routes and acknowledges messages. A client that closes its page is removed at once; a silent one (e.g. airplane mode) misses the server's WebSocket ping (every 5 s) and is removed within about 10 s. Other clients are never affected.
 - **Reliability across disconnections:** TCP alone cannot deliver while a phone is offline. The application therefore stores messages, uses acknowledgements and stable message IDs, and retrieves missed messages after reconnection (Sections 2–3).
 
 ## 2. Implementation — Application-layer protocols and message format
@@ -33,13 +33,11 @@ Every message contains these seven fields; unused destination fields are `null`:
 - The browser establishes one WebSocket connection and keeps it open in both directions.
 - Each WebSocket text frame carries one complete JSON message.
 - Client → server: `chat`. Server → client: incoming `chat`, `ack`, or `error`.
-- The persistent bidirectional connection suits frequent two-way chat messages.
 
 ### Protocol 2 — HTTP POST + Server-Sent Events (P2)
 - **Send:** `POST /send/{username}` with the shared JSON message in the request body. The HTTP response contains the acknowledgement (`200`) or an error (`400`).
 - **Receive:** `GET /events/{username}` opens an SSE stream (`text/event-stream`). Each event contains the message ID as its event ID and the JSON message as its data.
 - SSE is used instead of repeated polling because the browser's `EventSource` API maintains a stream and the server can push events as they arrive.
-- P2 allows sending with ordinary HTTP requests while receiving through a server-push stream.
 
 ### Acknowledgements, retries and duplicate prevention
 1. The client creates a UUID `msgId`, sends the message and keeps it pending until acknowledged.
@@ -53,9 +51,9 @@ Every message contains these seven fields; unused destination fields are `null`:
 ## 3. Additional functionality
 ### Feature 1 — User registration and persistent message history
 - **What it provides:** users can register and log in; messages are stored in SQLite so a user can retrieve private or group conversation history on another device or after restarting the server.
-- **Storage design:** `server/db.py` creates/uses `chat.db` with four tables: `users`, `messages`, `groups`, and `group_members`. `server/create_tables.py` can initialize the schema; the server also initializes it at startup. The database file is local and excluded from Git.
+- **Storage design:** `server/db.py` creates/uses `chat.db` with four tables: `users`, `messages`, `groups`, and `group_members`. `server/create_tables.py` can initialize the schema; the server also initializes it at startup.
 - **Password handling:** passwords are not stored as plaintext. The backend generates a random salt and stores a PBKDF2-HMAC-SHA256 hash (100,000 iterations). Login recomputes the hash and compares it using `hmac.compare_digest`.
-- **Persistence and history:** each accepted chat message is saved before delivery. `GET /history/{username}?with=<other>` retrieves a private conversation; `?group=<groupId>` retrieves a group conversation. Both directions are returned in database save order.
+- **Persistence and history:** each accepted chat message is saved before delivery. `GET /history/{username}?with=<other>` retrieves a private conversation; `?group=<groupId>` retrieves a group conversation.
 - **Offline synchronization:** `GET /missed/{username}?after=<msgId>` returns relevant private messages (sent to or by the user) and group messages saved after the supplied message ID, oldest first. Omitting `after` retrieves all relevant messages.
 - **Duplicate protection:** `msg_id` is the primary key. `INSERT OR IGNORE` makes a repeated message ID a no-op; the caller can acknowledge the retry without delivering a second copy.
 - **Main design decision:** use a single local SQLite database and a stable client-generated message ID. This keeps setup simple for a local-network project while supporting persistence and idempotent retries.
@@ -66,19 +64,18 @@ Every message contains these seven fields; unused destination fields are `null`:
 - **Data design:** `groups` stores group IDs and names; `group_members` stores membership. A group message sets `groupId` and sets `to` to `null`.
 - **Message flow:** the server checks that the sender belongs to the group, saves the message once, and sends one copy to each other member. A member who is offline can retrieve the message later through the missed-message endpoint.
 - **Main design decision:** store one logical message, then fan it out to recipients. This avoids storing separate independent copies of the original message while still delivering to each online member.
-- **Known limitations:** group membership and group creation are handled by the project backend without a full invitation/administration workflow. The measured group comparison is a loopback server-side test, not a Wi-Fi or large-scale network test.
+- **Known limitations:** group membership and group creation are handled by the project backend without a full invitation/administration workflow.
 
 ### Server monitoring dashboard
 - `GET /dashboard` displays live server metrics; `GET /metrics` returns the same data as JSON.
-- The dashboard refreshes once per second and displays active connections, inbound/outbound message and byte rates, totals, duplicate count and uptime.
+- The dashboard refreshes once per second and displays active connections (WebSocket + SSE), inbound/outbound message and byte rates, totals, duplicate count and uptime.
 - Rates use a rolling 10-second window. Byte counts measure encoded JSON chat messages; they exclude acknowledgements and HTTP/TCP/IP headers.
-- Active connections include WebSocket and SSE clients.
 
 ## 4. Performance evaluation
-All measurements below are from the included benchmark scripts and recorded result files. They were run against the real application server using loopback on the test machine, so they characterize server/protocol behavior and **do not measure Wi-Fi distance or real phone-network performance**.
+All three experiments run the real server (included scripts, recorded result files) on loopback, so they measure server/protocol behavior, **not Wi-Fi distance or phone-network performance**.
 
 ### Experiment A — Scalability
-- **Method:** `perf/bench_scalability.py`; 1, 4 and 16 simultaneous WebSocket clients; 50 messages per client, paced at one message every 20 ms; temporary database; loopback.
+- **Method:** `perf/bench_scalability.py`; 1, 4 and 16 simultaneous WebSocket (P1) clients; 50 short messages per client (~15-character body, ~170 B of JSON), one every 20 ms; temporary database; loopback.
 - **Metric:** average, 95th-percentile and maximum message latency, plus lost-message count.
 
 | Clients | Average (ms) | p95 (ms) | Maximum (ms) | Lost |
@@ -87,11 +84,11 @@ All measurements below are from the included benchmark scripts and recorded resu
 | 4 | 4.16 | 6.40 | 7.28 | 0 |
 | 16 | 5.41 | 9.33 | 12.56 | 0 |
 
-- **Interpretation:** increasing clients from 1 to 16 increased average latency from 2.68 ms to 5.41 ms, while the recorded test had no message loss. The result suggests the tested server handled this workload with a moderate latency increase. It does not establish performance beyond the tested setup.
+- **Interpretation:** 16× the load (800 messages/s) only doubled average latency (2.68 → 5.41 ms), with no message lost. The rise comes from messages briefly queuing on the single asyncio event loop, mostly behind the synchronous SQLite saves, so the server is not the bottleneck at this scale.
 
 ### Experiment B — Application protocol comparison
 - **Method:** `perf/bench_protocols.py`; 100 sequential messages from user A to user B per protocol, with 20-character and 1,000-character bodies; real server, temporary database and loopback.
-- **Metrics:** send-to-ack latency, sender-to-recipient delivery latency, delivery p95, and application-layer bytes per message. Network headers are excluded.
+- **Metrics:** send→ACK and A→B latency, delivery p95, application-layer bytes per message (no network headers).
 
 | Protocol | Body | Send → ACK (ms) | A → B (ms) | Delivery p95 (ms) | Total bytes |
 |---|---:|---:|---:|---:|---:|
@@ -100,29 +97,26 @@ All measurements below are from the included benchmark scripts and recorded resu
 | WebSocket | 1,000 chars | 0.86 | 0.81 | 1.22 | 2,466 |
 | HTTP + SSE | 1,000 chars | 1.55 | 1.64 | 1.88 | 2,844 |
 
-- **Interpretation:** in this test, WebSocket had lower latency and fewer application-layer bytes. For a short message, HTTP + SSE used 882 bytes versus 506 for WebSocket, mainly because each POST and response adds HTTP overhead. These loopback results are not a guarantee of the same ratios on phones or Wi-Fi.
+- **Interpretation:** in this test, WebSocket had lower latency and fewer application-layer bytes. For a short message, HTTP + SSE used 882 bytes versus 506 for WebSocket, mainly because each POST and response adds HTTP overhead.
 
 ### Experiment C — Group-chat functionality comparison
-- **Method:** `perf/bench_groups.py`; 50 sequential group messages for each group size, using Protocol 1, the real server, a temporary database and loopback.
-- **Metrics:** number of recipient copies, average delivery latency to one member, time until all members receive the message, ACK latency, and server bytes out per message.
+- **Method:** `perf/bench_groups.py`; 50 sequential group messages for each group size (short ~15-character body, 167 B of JSON), using Protocol 1, the real server, a temporary database and loopback.
+- **Metrics:** copies per message, latency to one and to all members, ACK latency, server bytes out per message.
 
 | Members | Copies/message | To one member (ms) | To all (ms) | ACK (ms) | Bytes out/message |
 |---:|---:|---:|---:|---:|---:|
 | 2 | 1 | 1.87 | 1.87 | 1.92 | 167 |
 | 4 | 3 | 2.13 | 2.21 | 2.24 | 500 |
 
-- **Interpretation:** increasing the group from 2 to 4 members increased outbound copies from 1 to 3 and bytes out from 167 to 500 per message. Time to reach all members increased from 1.87 ms to 2.21 ms (about 18%). The server saves the logical message once and sends one copy to each other member. This is a small loopback experiment, not a large-group or Wi-Fi benchmark.
+- **Interpretation:** increasing the group from 2 to 4 members increased outbound copies from 1 to 3 and bytes out from 167 to 500 per message. Time to reach all members increased from 1.87 ms to 2.21 ms (about 18%).
 
 ## 5. Repository structure and running the project
 - `server/` — FastAPI server, connection manager, protocol handlers, database, accounts and metrics.
 - `client/` — mobile-friendly HTML/CSS/JavaScript client and protocol/synchronization code.
-- `docs/` — protocol specification, design decisions, additional-feature notes and client notes.
+- `docs/` — this design document (`Design_Document.pdf`), protocol specification and design notes.
 - `perf/` — benchmark scripts, recorded CSV/Markdown results and generated graphs.
 
 **Run locally**
-1. Use Python 3.10 or newer and install dependencies: `python -m pip install -r requirements.txt`.
-2. From the repository root, start the server with `python server/main.py` (or use the documented launch configuration for your environment).
-3. Connect the laptop and phones to the same Wi-Fi/hotspot, ensuring client isolation is disabled. Open `http://<laptop-LAN-IP>:8000` on each phone.
-4. Open `http://<laptop-LAN-IP>:8000/dashboard` to view server metrics.
-
-**Important:** the exact environment, network and dependencies should be tested on the evaluation laptop and phones before the TA session. The project specification requires a live demo within five minutes and an oral defense; each member should be able to locate and explain their contribution.
+1. Python 3.10+: `python -m pip install -r requirements.txt`.
+2. From the repository root: `python server/main.py` (or ▶ on `server/main.py` in VS Code).
+3. Put the laptop and phones on the same hotspot. Open `http://<laptop-LAN-IP>:8000` on each phone; server metrics are at `/dashboard`.
